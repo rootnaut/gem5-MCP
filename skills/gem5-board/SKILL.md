@@ -8,7 +8,8 @@ description: Use when creating, connecting, checking or changing a gem5 board or
 1. `setup_status`. If something is missing, `setup_build`, then check again.
 2. Choose the workload:
    - One program, no OS: `compile_guest`, then `create_board(program="programs/x")`. Fastest way to test CPU and cache settings.
-   - Linux: `make_disk`, then `create_board(disk="disks/x.img")`.
+   - Linux: `make_disk`, then `create_board(disk="disks/x.img")`. `make_disk(system="alpine")` gives Alpine Linux instead of a bare
+     BusyBox; `system` also takes the path of a root filesystem .tar.gz.
 3. Choose the CPU:
 
 | CPU | Use it for |
@@ -31,6 +32,11 @@ A Linux boot on `atomic` or `o3` takes many minutes. Do it once on KVM and conti
 1. `create_board(cpu="kvm", disk=D)` and `create_board(cpu="o3", disk=D, kernel="resources/vmlinux-5.15.180")`, without `switch_to`.
 2. `start_run(kvm_board, run_id="boot", until="/ # ")`, then `control_run("boot", "checkpoint")`.
 3. `start_run(o3_board, restore="boot")`, as often as needed. CPU model and caches may differ; kernel, disk, memory and cores may not.
+
+## See the pipeline
+
+On an `o3` board: `start_run(debug_flags=["O3PipeView"])` for a short program, or `trace(run_id, ["O3PipeView"], seconds=0.2)` on a live
+run. Then `pipeline(run_id, pattern=...)`. It also saves `konata.log`, which the user can open in the Konata viewer.
 
 ## Anything create_board cannot express
 

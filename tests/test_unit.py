@@ -61,10 +61,12 @@ def test_bad_board_options_are_refused(kw):
 @pytest.mark.parametrize("switch_to", ["", "o3"])
 @pytest.mark.parametrize("cache", ["none", "classic", "ruby"])
 @pytest.mark.parametrize("program", ["", "/p"])
-def test_generated_boards_are_valid_python(switch_to, cache, program):
-    code = s.board_script("t", "timing", 2, "1GiB", "3GHz", cache, "32KiB", "32KiB", "256KiB", switch_to,
+@pytest.mark.parametrize("arch", s.ARCHES)
+def test_generated_boards_are_valid_python(switch_to, cache, program, arch):
+    code = s.board_script(arch, "t", "timing", 2, "1GiB", "3GHz", cache, "32KiB", "32KiB", "256KiB", switch_to,
                           "/k", "/d", "/dev/hda", ["init='x'"], program, ["a'b"])
     compile(code, "board", "exec")
+    assert f"isa=ISA.{s.ARCHES[arch][0]}" in code
 
 
 def test_objects_walks_the_config_tree():
@@ -108,6 +110,24 @@ def test_ring_buffer_messages_are_ordered_and_cut_at_their_length():
 
     data = bytearray(64)
     data[8:14] = b"wrapXX"  # stored at the start because it did not fit at the end
-    data[24:34] = b"firstSTALE"
+    data[24:34] = b"fi\nstSTALE"
     out = s.ring_text(desc(2, 48, 64 + 16) + desc(1, 16, 32) + desc(3, 0, 16), info(8, 2_000_001_999, 4) + info(7, 1_000, 5) + info(1, 0, 5), bytes(data))
-    assert out == "[    0.000001] first\n[    2.000001] wrap"
+    assert out == "[    0.000001] fi\n[    0.000001] st\n[    2.000001] wrap"
+
+
+def test_the_isa_comes_from_the_board_script(tmp_path):
+    f = tmp_path / "b.py"
+    f.write_text("processor = SimpleProcessor(isa=ISA.RISCV)")
+    assert s.script_isa(f) == "RISCV"
+    assert s.script_isa(f, "ALL") == "ALL"
+    f.write_text("old style script")
+    assert s.script_isa(f) == "X86"
+
+
+def test_pipeline_marks_squashed_instructions():
+    lines = [f"O3PipeView:{x}" for x in (
+        "fetch:1000:0x00401000:0:1:  mov rax, 1", "decode:2000", "rename:3000", "dispatch:4000", "issue:5000", "complete:6000", "retire:7000:store:0",
+        "fetch:1000:0x00401004:0:2:  ld r8, DS:[rax]", "decode:2000", "rename:0", "dispatch:0", "issue:0", "complete:0", "retire:0:store:0")]
+    kept, squashed = s.pipeline_rows(lines)
+    assert kept[0] == "0x00401000" and kept[2]["retire"] == 7000
+    assert squashed[1] == "ld r8, DS:[rax]" and not squashed[2]["retire"]

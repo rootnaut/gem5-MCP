@@ -126,6 +126,41 @@ def test_restore_a_booted_linux_on_another_cpu(run):
 
 
 @kvm
+def test_alpine_linux_boots(run):
+    s.make_disk("test-alpine", system="alpine", overwrite=True)
+    s.create_board("test-alpine", cpu="kvm", disk="disks/test-alpine.img", overwrite=True)
+    rid = run("test-alpine", until="/ # ", timeout=90)
+    out = s.console_send(rid, "grep ^ID= /etc/os-release; ls -ld /etc")
+    assert "ID=alpine" in out and "root     root" in out
+
+
+def test_pipeline_view(run):
+    board = program("pipe", "int main(void){volatile int s=0; for(int i=0;i<300;i++) if(i%3) s+=i; return 0;}", "o3")
+    rid = run(board, debug_flags=["O3PipeView"])
+    output(rid)
+    text = s.pipeline(rid, limit=5)
+    assert re.search(r"\d{4,} instructions, \d+ of them squashed", text) and "One cycle is 333 ticks" in text
+    lines = (s.RUNS / rid / "konata.log").read_text().splitlines()
+    assert lines[0].startswith("O3PipeView:fetch:") and lines[-1].startswith("O3PipeView:retire:")
+
+
+@pytest.mark.parametrize("arch", ["arm", "riscv"])
+def test_other_architectures(run, arch):
+    if not {s.ARCHES[arch][0], "ALL"} & {p.parent.name for p in s.GEM5.glob("build/*/gem5.opt")}:
+        pytest.skip(f"gem5 for {arch} is not built")
+    name = f"test-{arch}"
+    s.compile_guest(name, '#include <stdio.h>\nint main(void){printf("HELLO %zu\\n", sizeof(long)); return 0;}', arch=arch)
+    assert "OK: gem5 built" in s.create_board(name, arch=arch, program=f"programs/{name}", overwrite=True)
+    assert "HELLO 8" in output(run(name))
+    s.make_disk(name, arch=arch, overwrite=True)
+    assert "OK: gem5 built" in s.create_board(f"{name}-os", arch=arch, disk=f"disks/{name}.img", overwrite=True)
+    rid = run(f"{name}-os", wait_for_gdb=True)
+    assert "= 0x" in s.gdb(rid, ["p/x $pc", "x/2i $pc", "detach"])
+    assert "matched" in s.wait_for(rid, "Linux version", 60)
+    assert "RUNNING" in s.boot_report(rid)
+
+
+@kvm
 def test_missing_root_disk_is_reported(run):
     s.make_disk("test-shell3", overwrite=True)
     s.create_board("test-badroot", cpu="kvm", root="/dev/sdz", disk="disks/test-shell3.img", overwrite=True)

@@ -27,13 +27,28 @@ ROOT = Path(os.environ.get("GEM5MCP_HOME") or CODE).expanduser().resolve()
 GEM5 = ROOT / "gem5"
 RUNS = ROOT / "runs"
 GEM5_COMMIT = "253fdb826cb6fbdffadb59d4e30994d831e18e9f"  # v26.0.0.0; the patches are made for it
-IMAGE = os.environ.get("GEM5MCP_IMAGE", "gem5mcp")
+IMAGE = os.environ.get("GEM5MCP_IMAGE", "gem5mcp:2")  # raise the number when docker/Dockerfile changes
 KERNEL = ROOT / "resources" / "vmlinux-5.4.49"
 KVM_KERNEL = ROOT / "resources" / "vmlinux-5.15.180"
-KERNELS = [  # file, URL, md5
-    (KERNEL, "http://dist.gem5.org/dist/v22-1/kernels/x86/static/vmlinux-5.4.49", "60a53c7d47d7057436bf4b9df707a841"),
-    (KVM_KERNEL, "https://dist.gem5.org/dist/develop/kernels/x86/static/x86-linux-kernel-5.15.180", "77862361249ad1c5abc6d55f3a5de552"),
-]
+ARM_KERNEL = ROOT / "resources" / "arm64-vmlinux-5.15.36"
+ARM_BOOTLOADER = ROOT / "resources" / "arm64-boot-foundation"
+RISCV_KERNEL = ROOT / "resources" / "riscv-bootloader-vmlinux-5.10"
+DIST = "https://dist.gem5.org/dist"
+ALPINE = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases"
+# Architecture: gem5 ISA name, GNU compiler prefix, m5 build name, Alpine name, and the files it needs (path, URL, sha256 or md5).
+ARCHES = {
+    "x86": ("X86", "", "x86", "x86_64", [
+        (KERNEL, f"{DIST}/v22-1/kernels/x86/static/vmlinux-5.4.49", "60a53c7d47d7057436bf4b9df707a841"),
+        (KVM_KERNEL, f"{DIST}/develop/kernels/x86/static/x86-linux-kernel-5.15.180", "77862361249ad1c5abc6d55f3a5de552")],
+        "b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53"),
+    "arm": ("ARM", "aarch64-linux-gnu-", "arm64", "aarch64", [
+        (ARM_KERNEL, f"{DIST}/v22-1/kernels/arm/static/arm64-vmlinux-5.15.36", "03bd04c44efc155d3a678ac3d7ed9b74"),
+        (ARM_BOOTLOADER, f"{DIST}/v22-1/bootloaders/arm/boot_foundation.arm64-20220707", "15ffc9c932c6a52da0b560fe8b7b58a2")],
+        "ec3045bc27d4fdb0a6f4405f7f8a71058477832225c03f853f062e949d442964"),
+    "riscv": ("RISCV", "riscv64-linux-gnu-", "riscv", "riscv64", [
+        (RISCV_KERNEL, f"{DIST}/v22-1/kernels/riscv/static/bootloader-vmlinux-5.10", "ac29fe5f71c096e6b2044b4e4d623edc")],
+        "a063c755016f21902d3fee36674737e9dffd2008b610eeefe59221512c93cd72"),
+}
 MAX_TEXT = 12000
 FILE_LIMIT = 20 * 1024**3  # a trace left on can otherwise fill the disk
 
@@ -100,11 +115,32 @@ def docker_run(args, *opts):
             "-v", f"{ROOT}:{ROOT}", "-w", str(ROOT), IMAGE, *map(str, args)]
 
 
+def arch_info(arch):
+    if arch not in ARCHES:
+        raise ValueError(f"arch must be one of {list(ARCHES)}")
+    return ARCHES[arch]
+
+
+def m5_tool(arch):
+    return ROOT / "resources" / ("m5" if arch == "x86" else f"m5-{arch}")
+
+
+def alpine(arch):
+    return ROOT / "resources" / f"alpine-{arch}.tar.gz"
+
+
 def gem5_binary(isa="X86"):
-    p = GEM5 / "build" / isa / "gem5.opt"
-    if not p.exists():
-        raise ValueError(f"gem5 for {isa} is not built yet; call setup_build")
-    return p
+    for name in (isa, "ALL"):
+        p = GEM5 / "build" / name / "gem5.opt"
+        if p.exists():
+            return p
+    raise ValueError(f"gem5 for {isa} is not built yet; call setup_build(isa='{isa}')")
+
+
+def script_isa(path, isa=""):
+    """The ISA to run a board script with: as asked, or the one the script names."""
+    m = re.search(r"\bISA\.(\w+)", read(path))
+    return isa or (m[1].upper() if m else "X86")
 
 
 def run_dir(run_id):
@@ -236,9 +272,13 @@ def setup_status() -> str:
     item((GEM5 / "SConstruct").exists(), "gem5 source", "setup_build")
     built = sorted(p.parent.name for p in GEM5.glob("build/*/gem5.opt"))
     item(bool(built), f"gem5 binary {built}", "setup_build")
-    item((ROOT / "resources" / "m5").exists(), "guest m5 tool", "setup_build")
-    item(KERNEL.exists(), "x86 Linux 5.4.49 kernel (has symbols, for debugging)", "setup_build")
-    item(KVM_KERNEL.exists(), "x86 Linux 5.15.180 kernel (for cpu='kvm')", "setup_build")
+    for arch, (isa, _, _, _, files, _) in ARCHES.items():
+        needed = [m5_tool(arch), alpine(arch), *(f[0] for f in files)]
+        if {isa, "ALL"} & set(built) or arch == "x86":
+            missing = [p.name for p in needed if not p.exists()]
+            item(not missing, f"{arch} kernels and guest tools {missing or ''}".rstrip(), f"setup_build(isa='{isa}')")
+        else:
+            lines.append(f"[not set up] {arch} (optional) -> setup_build(isa='{isa}'), or isa='ALL' for every architecture")
     kvm = os.access("/dev/kvm", os.R_OK | os.W_OK)
     item(kvm, "KVM (optional, only for cpu='kvm')", "give your user access to /dev/kvm")
     code, out = sh(["docker", "ps", "-q", "-f", "name=^gem5mcp-setup$"])
@@ -253,7 +293,7 @@ def setup_status() -> str:
 def setup_build(isa: str = "X86", jobs: int = 0) -> str:
     """Download gem5 and compile it in Docker, in the background. Safe to repeat: finished steps are skipped.
 
-    isa: a gem5 build_opts name such as X86, ARM, RISCV or ALL. The first compile is slow; follow it with setup_status.
+    isa: X86, ARM, RISCV, or ALL for every architecture. Each compile is slow; follow it with setup_status.
     """
     if not re.fullmatch(r"[A-Za-z0-9_]+", isa):
         raise ValueError("bad isa name")
@@ -266,16 +306,21 @@ def setup_build(isa: str = "X86", jobs: int = 0) -> str:
         mem_gb = int(cached[1]) / 1024**2 if cached else mem_gb
         jobs = max(1, min((os.cpu_count() or 2) - 2, int(mem_gb // 2)))
     q = shlex.quote
+    arches = [a for a, info in ARCHES.items() if isa in (info[0], "ALL")]
+    # `env`, because a shell cannot set a variable that has a dot in its name.
+    m5 = "".join(f" && env {ARCHES[a][2]}.CROSS_COMPILE={ARCHES[a][1]} scons build/{ARCHES[a][2]}/out/m5 "
+                 f"&& cp build/{ARCHES[a][2]}/out/m5 {q(str(m5_tool(a)))}" for a in arches)
     build = " ".join(map(q, docker_run(
-        ["sh", "-c", f"cd {q(str(GEM5))} && scons build/{isa}/gem5.opt -j{jobs} --ignore-style && "
-         f"cd util/m5 && scons build/x86/out/m5 && cp build/x86/out/m5 {q(str(ROOT / 'resources' / 'm5'))}"],
+        ["sh", "-c", f"cd {q(str(GEM5))} && scons build/{isa}/gem5.opt -j{jobs} --ignore-style && cd util/m5{m5}"],
         "--rm", "--name", "gem5mcp-setup")))
-    kernels = "".join(f"""if [ ! -e {q(str(path))} ]; then
-  curl -fL -o resources/kernel.part {url}
-  echo '{md5}  resources/kernel.part' | md5sum -c
-  mv resources/kernel.part {q(str(path))}
+    wanted = [f for a in arches for f in ARCHES[a][4]]
+    wanted += [(alpine(a), f"{ALPINE}/{ARCHES[a][3]}/alpine-minirootfs-3.25.1-{ARCHES[a][3]}.tar.gz", ARCHES[a][5]) for a in arches]
+    downloads = "".join(f"""if [ ! -e {q(str(path))} ]; then
+  curl -fL -o resources/download.part {url}
+  echo '{digest}  resources/download.part' | {'md5sum' if len(digest) == 32 else 'sha256sum'} -c
+  mv resources/download.part {q(str(path))}
 fi
-""" for path, url, md5 in KERNELS)
+""" for path, url, digest in wanted)
     script = f"""set -e
 cd {q(str(ROOT))}
 mkdir -p resources
@@ -288,7 +333,7 @@ docker image inspect {IMAGE} >/dev/null 2>&1 || docker build -t {IMAGE} {q(str(C
 for p in {q(str(CODE / "patches"))}/*.patch; do
   git -C gem5 apply --reverse --check "$p" 2>/dev/null || git -C gem5 apply "$p"
 done
-{kernels}{build}
+{downloads}{build}
 echo BUILD FINISHED"""
     with open(ROOT / "build.log", "w") as log:
         subprocess.Popen(["bash", "-c", script], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
@@ -324,17 +369,18 @@ def named_kernel(path):
         return path
 
 
-def board_script(name, cpu, cores, memory, clock, cache, l1i, l1d, l2, switch_to, kernel, disk, root, kernel_args, program, program_args):
+def board_script(arch, name, cpu, cores, memory, clock, cache, l1i, l1d, l2, switch_to, kernel, disk, root, kernel_args, program, program_args):
     """Return a plain gem5 stdlib config. It has no dependency on this server."""
+    isa = ARCHES[arch][0]
     cpu_import, cpu_code = "from gem5.components.processors.simple_processor import SimpleProcessor", (
-        f"processor = SimpleProcessor(cpu_type=CPUTypes.{cpu.upper()}, isa=ISA.X86, num_cores={cores}, clk_freq=\"{clock}\")")
+        f"processor = SimpleProcessor(cpu_type=CPUTypes.{cpu.upper()}, isa=ISA.{isa}, num_cores={cores}, clk_freq=\"{clock}\")")
     if switch_to:
         cpu_import = "from gem5.components.processors.simple_switchable_processor import SimpleSwitchableProcessor"
         cpu_code = f"""# Starts on {cpu}; the guest command `m5 workbegin 0 0` changes to {switch_to}.
 processor = SimpleSwitchableProcessor(
     starting_core_type=CPUTypes.{cpu.upper()},
     switch_core_type=CPUTypes.{switch_to.upper()},
-    isa=ISA.X86,
+    isa=ISA.{isa},
     num_cores={cores},
     clk_freq="{clock}",
 )"""
@@ -355,14 +401,18 @@ processor = SimpleSwitchableProcessor(
         workload = f"board.set_se_binary_workload(BinaryResource({program!r}), arguments={program_args!r})"
         resources = "BinaryResource"
     else:
-        board_import = "from gem5.components.boards.x86_board import X86Board as Board"
-        args = ["earlyprintk=ttyS0", "console=ttyS0", "lpj=7999923", f"root={root}", "rw", *kernel_args]
+        board = {"x86": "X86Board", "arm": "ArmBoard", "riscv": "RiscvBoard"}[arch]
+        board_import = f"from gem5.components.boards.{arch}_board import {board} as Board"
+        args = {"x86": ["earlyprintk=ttyS0", "console=ttyS0", "lpj=7999923"],
+                "arm": ["earlycon=pl011,0x1c090000", "console=ttyAMA0", "lpj=19988480", "norandmaps", f"mem={memory}"],
+                "riscv": ["earlycon=sbi", "console=ttyS0"]}[arch] + [f"root={root}", "rw", *kernel_args]
+        bootloader = f"\n    bootloader=BootloaderResource({str(ARM_BOOTLOADER)!r})," if arch == "arm" else ""
         workload = f"""board.set_kernel_disk_workload(
     kernel=KernelResource({kernel!r}),
-    disk_image=DiskImageResource({disk!r}),
+    disk_image=DiskImageResource({disk!r}),{bootloader}
     kernel_args={args!r},
 )"""
-        resources = "DiskImageResource, KernelResource"
+        resources = ("BootloaderResource, " if arch == "arm" else "") + "DiskImageResource, KernelResource"
     events = ""
     if switch_to:
         events = """
@@ -416,22 +466,27 @@ def create_board(
     kernel_args: list[str] | None = None,
     program: str = "",
     program_args: list[str] | None = None,
+    arch: str = "x86",
     overwrite: bool = False,
 ) -> str:
-    """Write an x86 board as a normal gem5 Python script in boards/<name>.py, then check that it connects.
+    """Write a board as a normal gem5 Python script in boards/<name>.py, then check that it connects.
 
     Give either disk (boot Linux) or program (run one static binary, no OS).
-    cpu: atomic (fast, best for boot debugging), timing, minor, o3 (out-of-order), kvm (fastest, no tracing).
+    arch: x86, arm (64-bit) or riscv (64-bit). The disk and program must be made for the same arch.
+    cpu: atomic (fast, best for boot debugging), timing, minor, o3 (out-of-order), kvm (x86 only; fastest, no tracing).
     switch_to: boot on cpu, then change to this model when the guest runs `m5 workbegin 0 0`.
-    cache: none, classic, or ruby (MESI; not with atomic).
-    kernel: an uncompressed vmlinux. Default: Linux 5.4, or 5.15 when cpu is kvm. Missing function names are restored.
+    cache: none, classic, or ruby (x86 only; MESI; not with atomic).
+    kernel: an uncompressed vmlinux. Default on x86: Linux 5.4, or 5.15 when cpu is kvm. Missing function names are restored.
     To restore a checkpoint from a kvm board on this one, give kernel='resources/vmlinux-5.15.180' and the same disk.
-    root: kernel root device. Default: /dev/hda with the 5.4 kernel, /dev/sda with others. Partitioned images need e.g. /dev/sda1.
-    For other machines (ARM, RISC-V, custom devices) use write_board with your own script.
+    root: kernel root device. Default: /dev/hda with the x86 5.4 kernel, /dev/sda with other x86 kernels, /dev/vda on arm and riscv. Partitioned images need e.g. /dev/sda1.
+    For custom devices use write_board with your own script.
     """
     for value, allowed, what in ((cpu, CPUS, "cpu"), (switch_to, ("", *CPUS), "switch_to"), (cache, ("none", "classic", "ruby"), "cache")):
         if value not in allowed:
             raise ValueError(f"{what} must be one of {[a for a in allowed if a]}")
+    arch_info(arch)
+    if arch != "x86" and ("kvm" in (cpu, switch_to) or cache == "ruby"):
+        raise ValueError("kvm and ruby are for arch='x86' here; use cpu='atomic' and cache='classic'")
     if cache == "ruby" and "atomic" in (cpu, switch_to):
         raise ValueError("ruby caches do not support the atomic CPU; use cache='classic' or cpu='timing'")
     if bool(disk) == bool(program):
@@ -441,17 +496,18 @@ def create_board(
     for v in (memory, clock, l1i, l1d, l2):
         if not re.fullmatch(r"\d+(\.\d+)?[A-Za-z]+", v):
             raise ValueError(f"bad size or frequency {v!r}; use forms like 32KiB, 1GiB, 3GHz")
-    kernel_path = inside(kernel or (KVM_KERNEL if cpu == "kvm" else KERNEL)) if disk else ""
-    root = root or ("/dev/hda" if kernel_path == KERNEL else "/dev/sda")
+    default = {"arm": ARM_KERNEL, "riscv": RISCV_KERNEL}.get(arch) or (KVM_KERNEL if cpu == "kvm" else KERNEL)
+    kernel_path = inside(kernel or default) if disk else ""
+    root = root or ("/dev/vda" if arch != "x86" else "/dev/hda" if kernel_path == KERNEL else "/dev/sda")
     kernel_path = named_kernel(kernel_path) if disk else ""
-    code = board_script(name, cpu, cores, memory, clock, cache, l1i, l1d, l2, switch_to,
+    code = board_script(arch, name, cpu, cores, memory, clock, cache, l1i, l1d, l2, switch_to,
                         str(kernel_path), str(inside(disk)) if disk else "", root,
                         kernel_args or [], str(inside(program)) if program else "", program_args or [])
     return write_board(name, code, overwrite)
 
 
 @tool
-def write_board(name: str, code: str, overwrite: bool = False, isa: str = "X86") -> str:
+def write_board(name: str, code: str, overwrite: bool = False, isa: str = "") -> str:
     """Save your own gem5 Python config as boards/<name>.py and check it. Any stdlib or classic gem5 script works."""
     path = ROOT / "boards" / f"{safe_name(name)}.py"
     if path.exists() and not overwrite:
@@ -477,9 +533,10 @@ def lint_boot(cmdline, kernel, named):
 
 
 @tool
-def check_board(name: str, isa: str = "X86") -> str:
+def check_board(name: str, isa: str = "") -> str:
     """Build the board in gem5 without simulating: finds bad parameters, unconnected ports and boot mistakes early."""
     path = inside(f"boards/{safe_name(name)}.py")
+    isa = script_isa(path, isa)
     out = ROOT / "boards" / f"{name}.check"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir()
@@ -540,8 +597,9 @@ def board_map(name: str, filter: str = "", ports: bool = False) -> str:
 
 
 @tool
-def compile_guest(name: str, source: str, flags: list[str] | None = None) -> str:
-    """Compile C code to a static x86-64 program at programs/<name>. flags defaults to ['-O1'].
+def compile_guest(name: str, source: str, flags: list[str] | None = None, arch: str = "x86") -> str:
+    """Compile C code to a static program for x86, arm or riscv (all 64-bit)
+    at programs/<name>. flags defaults to ['-O1'].
 
     source: the C code, or the name of a bundled example: 'examples/spectre_v1.c' or 'examples/xchg_r8.c'.
     """
@@ -551,12 +609,12 @@ def compile_guest(name: str, source: str, flags: list[str] | None = None) -> str
     out.parent.mkdir(exist_ok=True)
     src = out.with_suffix(".c")
     src.write_text(source)
-    code, text = sh(docker_run(["gcc", "-static", *(flags or ["-O1"]), "-o", out, src, "-lm", "-lpthread"], "--rm"), timeout=120)
+    code, text = sh(docker_run([arch_info(arch)[1] + "gcc", "-static", *(flags or ["-O1"]), "-o", out, src, "-lm", "-lpthread"], "--rm"), timeout=120)
     return f"compile failed:\n{clip(text, 4000)}" if code else f"built {out}\n{text}".strip()
 
 
 INIT = """#!/bin/sh
-export PATH=/bin:/sbin HOME=/root
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin HOME=/root
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 [ -e /dev/mem ] || mount -t devtmpfs dev /dev
@@ -570,11 +628,14 @@ M5_WRAPPER = '#!/bin/sh\nexec /sbin/m5.bin --addr "$@"\n'
 
 
 @tool
-def make_disk(name: str, run: str = "", files: dict[str, str] | None = None, shell: bool = True, size_mb: int = 32, overwrite: bool = False) -> str:
-    """Make a small bootable Linux disk (BusyBox) at disks/<name>.img. Needs no root and no big download.
+def make_disk(name: str, run: str = "", files: dict[str, str] | None = None, shell: bool = True, size_mb: int = 32,
+              overwrite: bool = False, arch: str = "x86", system: str = "") -> str:
+    """Make a small bootable Linux disk at disks/<name>.img. Needs no root and no big download.
 
     run: shell commands started after boot. Files are in /root, for example 'm5 workbegin 0 0; /root/hello'.
     files: {guest path: file in the workspace}, for example {'/root/hello': 'programs/hello'}.
+    system: 'busybox' (x86 only, the default there), 'alpine' (Alpine Linux, the default on arm and riscv), or the path of a root
+        filesystem .tar.gz in the workspace, such as another distribution's container image. Raise size_mb for a big one.
     shell: True leaves a shell on the console after run; False ends the simulation with `m5 exit`.
     """
     img = ROOT / "disks" / f"{safe_name(name)}.img"
@@ -582,31 +643,49 @@ def make_disk(name: str, run: str = "", files: dict[str, str] | None = None, she
         raise ValueError(f"{img} exists; pass overwrite=True to replace it")
     if not 8 <= size_mb <= 8192:
         raise ValueError("size_mb must be 8 to 8192")
+    arch_info(arch)
+    system = system or ("busybox" if arch == "x86" else "alpine")
+    if system == "busybox" and arch != "x86":
+        raise ValueError("the busybox disk is for x86; use system='alpine'")
+    base = None if system == "busybox" else alpine(arch) if system == "alpine" else inside(system)
+    if not m5_tool(arch).exists() or base and not base.exists():
+        raise ValueError(f"the {arch} guest files are missing; call setup_build(isa='{ARCHES[arch][0]}')")
     img.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=img.parent) as tmp:
         fs = Path(tmp)
+        if base:
+            q = shlex.quote
+            code, text = sh(docker_run(["sh", "-c", f"tar -xf {q(str(base))} -C {q(str(fs))} --no-same-owner --exclude='dev/*' --exclude='./dev/*' "
+                                        f"&& chmod -R u+rwX {q(str(fs))}"], "--rm"), timeout=300)
+            if code:
+                return f"could not unpack {base}:\n{clip(text, 2000)}"
         for d in ("bin", "sbin", "dev", "proc", "sys", "root", "tmp", "etc"):
-            (fs / d).mkdir()
+            (fs / d).mkdir(exist_ok=True)
 
         def put(guest, content, mode=0o755):
-            # resolve() stops a guest path such as ../../x from leaving the staging folder
-            p = (fs / guest.lstrip("/")).resolve()
-            if not p.is_relative_to(fs.resolve()):
+            # resolve() stops a guest path such as ../../x, or a link in the root filesystem, from leaving the staging folder
+            p = fs / guest.lstrip("/")
+            p = p.parent.resolve() / p.name
+            if p.name == ".." or not p.is_relative_to(fs.resolve()):
                 raise ValueError(f"bad guest path {guest!r}")
             p.parent.mkdir(parents=True, exist_ok=True)
+            p.unlink(missing_ok=True)  # replace a link itself, not the file it names
             p.write_bytes(content)
             p.chmod(mode)
 
-        tail = "exec setsid cttyhack sh\n" if shell else "m5 exit\n"
+        tail = "command -v cttyhack >/dev/null && command -v setsid >/dev/null && exec setsid cttyhack sh\nexec sh\n" if shell else "m5 exit\n"
         put("sbin/init", (INIT + tail).encode())
         put("root/run.sh", (run + "\n").encode())
-        put("bin/m5", M5_WRAPPER.encode())
-        put("sbin/m5.bin", (ROOT / "resources" / "m5").read_bytes())
+        if arch == "x86":
+            put("bin/m5", M5_WRAPPER.encode())
+        put("sbin/m5.bin" if arch == "x86" else "bin/m5", m5_tool(arch).read_bytes())
         for guest, host in (files or {}).items():
             put(guest, inside(host).read_bytes())
-        script = (f"set -e; cd {shlex.quote(str(fs))}; cp /usr/bin/busybox bin/busybox; "
-                  "for a in $(bin/busybox --list); do case $a in init|busybox) ;; *) [ -e bin/$a ] || ln -s busybox bin/$a;; esac; done; "
-                  f"rm -f {shlex.quote(str(img))}; mke2fs -q -t ext4 -O ^metadata_csum,^64bit -E root_owner=0:0 -d . {shlex.quote(str(img))} {size_mb}M")
+        script = (f"set -e; cd {shlex.quote(str(fs))}; " + ("" if base else "cp /usr/bin/busybox bin/busybox; "
+                  "for a in $(bin/busybox --list); do case $a in init|busybox) ;; *) [ -e bin/$a ] || ln -s busybox bin/$a;; esac; done; ") +
+                  f"rm -f {shlex.quote(str(img))}; "
+                  # fakeroot: the guest must see files that belong to root, not to the user who made the disk
+                  f"fakeroot sh -c 'chown -R 0:0 . && mke2fs -q -t ext4 -O ^metadata_csum,^64bit -d . \"$0\" {size_mb}M' {shlex.quote(str(img))}")
         code, text = sh(docker_run(["sh", "-c", script], "--rm"), timeout=300)
     return f"failed:\n{text}" if code else f"built {img} ({size_mb} MB)"
 
@@ -654,7 +733,7 @@ def find_checkpoint(run_id, board):
 
 @tool
 def start_run(board: str, run_id: str = "", wait_for_gdb: bool = False, debug_flags: list[str] | None = None,
-              debug_start: int = 0, debug_end: int = 0, isa: str = "X86", args: list[str] | None = None,
+              debug_start: int = 0, debug_end: int = 0, isa: str = "", args: list[str] | None = None,
               restore: str = "", until: str = "", timeout: int = 120) -> str:
     """Start boards/<board>.py in the background and return its run id.
 
@@ -666,6 +745,7 @@ def start_run(board: str, run_id: str = "", wait_for_gdb: bool = False, debug_fl
     (debug_start, debug_end), or switch tracing on later with trace().
     """
     script = inside(f"boards/{safe_name(board)}.py")
+    isa = script_isa(script, isa)
     binary = gem5_binary(isa)
     ckpt = find_checkpoint(restore, board) if restore else ""
     run_id = safe_name(run_id or f"{board[:24]}-{time.strftime('%m%d-%H%M%S')}")
@@ -783,7 +863,7 @@ class Gdb:
         self.run_id = run_id
         self.pid_file = RUNS / run_id / "gdb.pid"
         self.proc = subprocess.Popen(
-            ["docker", "exec", "-i", container(run_id), "sh", "-c", 'echo $$ > "$0"; exec gdb -q -nx --interpreter=mi2 "$@"',
+            ["docker", "exec", "-i", container(run_id), "sh", "-c", 'echo $$ > "$0"; exec gdb-multiarch -q -nx --interpreter=mi2 "$@"',
              str(self.pid_file), *([kernel] if kernel else [])],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         self.lines = queue.Queue()
@@ -791,7 +871,7 @@ class Gdb:
         self.running = False
         self.count = 0
         threading.Thread(target=self._pump, daemon=True).start()
-        for c in ("set pagination off", "set confirm off", "set width 0", "set remotetimeout 60", "set architecture i386:x86-64" if kernel else "show version"):
+        for c in ("set pagination off", "set confirm off", "set width 0", "set remotetimeout 60", "set architecture i386:x86-64" if kernel and script_isa(RUNS / run_id / "board.py") == "X86" else "show version"):
             self.command(c)
 
     def _pump(self):
@@ -944,13 +1024,20 @@ def where(run_id):
         if g.running:
             return "the guest is running under GDB; interrupt it first"
         rows = []
+        x86 = script_isa(run_dir(run_id) / "board.py") == "X86"
         for t in re.findall(r"^\*?\s+(\d+)\s+", g.command("info threads"), re.M) or ["1"]:
             g.command(f"thread {t}")
-            m = re.search(r"0x([0-9a-f]+)", g.command("p/x $rip"))
+            m = re.search(r"= 0x([0-9a-f]+)", g.command("p/x (long)$pc"))
             if not m:
-                rows.append(f"cpu {int(t) - 1}: could not read rip")
+                rows.append(f"cpu {int(t) - 1}: could not read the program counter")
                 continue
             rip = int(m[1], 16)
+            if not x86:
+                sym = g.command(f"info symbol {rip:#x}").strip().removesuffix(" in section .text")
+                rows.append(f"cpu {int(t) - 1}: pc={rip:#x} {sym}" + ("" if rip >> 63 else " [a user program, or code that runs before the kernel's page tables]"))
+                if rip >> 63 and not sym.startswith("No symbol"):
+                    rows += itertools.takewhile(lambda ln: "?? ()" not in ln, g.command("bt 8").rstrip().splitlines())
+                continue
             ring = re.search(r"= 0x([0-9a-f]+)", g.command("p/x $cs"))
             if ring and int(ring[1], 16) & 3 == 3:
                 rows.append(f"cpu {int(t) - 1}: rip={rip:#x} [a user program is running]")
@@ -1015,7 +1102,8 @@ def ring_text(descs, infos, data):
             if begin // len(data) != following // len(data) and following % len(data):
                 at = 0  # a message that does not fit at the end is stored at the start
             text = data[at + 8:at + 8 + size].decode(errors="replace")
-            lines.append((seq, f"[{ns // 10**9:5}.{ns // 1000 % 10**6:06}] {text}"))
+            stamp = f"[{ns // 10**9:5}.{ns // 1000 % 10**6:06}] "
+            lines.append((seq, "\n".join(stamp + line for line in text.split("\n"))))
     return "\n".join(text for _, text in sorted(lines))
 
 
@@ -1035,15 +1123,15 @@ STAGES = [
     (r"Calibrating delay|tsc: ", "timer calibration"),
     (r"smp: Brought up|Brought up \d+ node", "all CPUs online"),
     (r"Serial: 8250|ttyS0 at I/O", "serial driver loaded"),
-    (r"hda: |sd \d|\[sda\]|ata\d|ide\d at", "disk controller found"),
+    (r"hda: |sd \d|\[sda\]|\[vda\]|ata\d|ide\d at", "disk controller found"),
     (r"VFS: Mounted root|EXT4-fs \(.*mounted", "root filesystem mounted"),
     (r"Run /\S+ as init|Freeing unused kernel", "starting init"),
     (r"GEM5MCP_USERSPACE_READY|login:|systemd\[1\]|Welcome to", "user space running"),
     (r"GEM5MCP_RUN_DONE", "startup script finished"),
 ]
 PROBLEMS = [
-    (r"Unable to mount root fs|Cannot open root device|unknown-block", "The kernel cannot find or read its root disk. Check root= (make_disk images: /dev/hda, partitioned images: /dev/hda1; kernels from about 5.10 on name it /dev/sda). The kernel often lists the disks it found just above this line. Also check that the kernel has the disk and filesystem drivers built in."),
-    (r"No working init found|Requested init .* failed|not syncing: Attempted to kill init", "The disk mounted, but init is missing or crashed. Check /sbin/init and that programs are static x86-64 files."),
+    (r"Unable to mount root fs|Cannot open root device|unknown-block", "The kernel cannot find or read its root disk. Check root= (make_disk images: /dev/hda, partitioned images: /dev/hda1; kernels from about 5.10 on name it /dev/sda; arm and riscv: /dev/vda). The kernel often lists the disks it found just above this line. Also check that the kernel has the disk and filesystem drivers built in."),
+    (r"No working init found|Requested init .* failed|not syncing: Attempted to kill init", "The disk mounted, but init is missing or crashed. Check /sbin/init and that programs are static files for this architecture."),
     (r"Out of memory|not syncing: .*memory", "The guest ran out of memory. Give the board more memory."),
     (r"BUG: unable to handle|general protection fault|Oops:|divide error|invalid opcode", "Kernel crash (oops). The RIP and Call Trace lines name the function; set a breakpoint on it with gdb()."),
     (r"soft lockup|hard LOCKUP|rcu.*stall", "A CPU stopped making progress. boot_report shows where each CPU is; compare two reports."),
@@ -1181,6 +1269,54 @@ def search_log(run_id: str, pattern: str = "", file: str = "trace", tail: int = 
     if p.returncode > 1:
         raise ValueError(p.stderr.decode(errors="replace"))
     return clip(p.stdout.decode(errors="replace") or "no matches")
+
+
+PIPE_STAGES = ("fetch", "decode", "rename", "dispatch", "issue", "complete", "retire")
+
+
+def pipeline_rows(lines):
+    """(address, disassembly, tick of each stage; 0 if it never got there) from O3PipeView lines."""
+    rows, now = [], None
+    for line in lines:  # printed when an instruction leaves the pipeline
+        part = line.rstrip("\n").split(":")
+        if part[1] == "fetch":
+            now = [part[3], ":".join(part[6:]).strip(), {"fetch": int(part[2])}, int(part[5])]
+        elif now:
+            now[2][part[1]] = int(part[2])
+            if part[1] == "retire":
+                rows.append(now)
+                now = None
+    return sorted(rows, key=lambda row: row[3])  # in fetch order
+
+
+@tool
+def pipeline(run_id: str, pattern: str = "", limit: int = 40) -> str:
+    """Show how instructions moved through an out-of-order CPU, and save the trace for the Konata viewer.
+
+    Needs cpu='o3' and the O3PipeView flag: start_run(debug_flags=['O3PipeView'], debug_start=..., debug_end=...), or on a
+    live run trace(['O3PipeView'], seconds=0.2). pattern: only instructions whose address or text matches.
+    Each number is the cycles since the instruction was fetched. '-' means it never got there: it was squashed.
+    """
+    d = run_dir(run_id)
+    if not (d / "trace.log").exists():
+        return "this run has no trace yet"
+    out = d / "konata.log"
+    with open(d / "trace.log", errors="replace") as src, open(out, "w") as dst:
+        dst.writelines(ln for ln in src if ln.startswith("O3PipeView:"))
+    with open(out) as f:
+        rows = pipeline_rows(f)
+    if not rows:
+        return "the trace has no O3PipeView lines; use an o3 CPU and the O3PipeView flag"
+    clocks = [o["clk_domain"] for p, o in objects(config_json(d)) if "O3CPU" in o["type"]]
+    period = next((o["clock"][0] for p, o in objects(config_json(d)) if clocks and p == clocks[0]), 1000)
+    squashed = sum(not r[2]["retire"] for r in rows)
+    text = [f"{len(rows)} instructions, {squashed} of them squashed. One cycle is {period} ticks.",
+            f"Konata: open https://shioyadan.github.io/Konata/ and drop this file on it (it stays on your PC): {out}",
+            "address | " + " | ".join(PIPE_STAGES[1:]) + " | instruction"]
+    hits = [r for r in rows if re.search(pattern, f"{r[0]} {r[1]}")]
+    for address, asm, at, _ in hits[:max(1, min(limit, 300))]:
+        text.append(f"{address} | " + " | ".join(str((at[s] - at["fetch"]) // period) if at.get(s) else "-" for s in PIPE_STAGES[1:]) + f" | {asm}")
+    return clip("\n".join(text + ([f"... {len(hits) - limit} more; narrow the pattern"] if len(hits) > limit else [])))
 
 
 def parse_stats(text):

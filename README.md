@@ -51,7 +51,8 @@ You need **Linux on x86-64**, **Docker**, **Python 3.11+** with `venv`, `git` 2.
 > Set up gem5 and tell me when it is ready.
 
 This downloads gem5, compiles it in the background and fetches two test kernels. The compile is long, but it happens only once.
-Ask for the status whenever you like.
+It took 52 minutes on an 8-core PC,
+downloads included. Ask for the status whenever you like.
 
 **3. Use it.**
 
@@ -98,7 +99,8 @@ and bad settings show up in seconds. For anything else, the assistant can write 
 
 > Put my program on a disk, boot Linux, and run it on the out-of-order CPU.
 
-Two Linux kernels are included in the setup, and `make_disk` makes a small bootable disk in seconds, with your files on it.
+The setup fetches the kernels, and `make_disk` makes a small bootable disk in seconds, with your files on it: a tiny BusyBox
+system, **Alpine Linux**, or a root filesystem that you give it.
 The assistant can read the console and type into it.
 
 **Boot once, then experiment.** A Linux boot on a detailed CPU model takes many minutes. With KVM you do it once, on the real CPU:
@@ -159,12 +161,21 @@ Breakpoint 1, 0xffffffff82123a96 in start_kernel ()
 
 Kernels without symbols work too: the server restores the function names from the kernel's own tables.
 
+## See the pipeline
+
+> Run my program on the out-of-order CPU and show me its pipeline.
+
+The `pipeline` tool shows when each instruction was decoded, issued and retired, and which ones were squashed. It also saves the
+trace for [Konata](https://github.com/shioyadan/Konata), a pipeline viewer that runs in your browser. Your trace stays on your PC.
+
+<img src="docs/konata.png" alt="A gem5 trace in Konata: each row is one instruction moving through the stages of the pipeline" width="820">
+
 ## How it works
 
 ```mermaid
 flowchart LR
     U["You"] --> A["Claude Code<br/>or another MCP client"]
-    A <-->|MCP| S["gem5-MCP server<br/>23 tools, 3 guides"]
+    A <-->|MCP| S["gem5-MCP server<br/>24 tools, 3 guides"]
     subgraph D["Docker container"]
         G["gem5"] --> L["Simulated PC<br/>Linux or one program"]
         B["GDB"] --> G
@@ -186,7 +197,7 @@ There is no AI in the server. The assistant decides what to do, and the server d
 | Runs | `start_run` `wait_for` `list_runs` `stop_run` `control_run` |
 | Console | `console_read` `console_send` |
 | Debugging | `boot_report` `kernel_log` `gdb` `trace` `debug_flags_list` `search_log` |
-| Results | `stats` |
+| Results | `stats` `pipeline` |
 
 The plugin also has skills, which teach the assistant how to work: [boards](skills/gem5-board/SKILL.md) and
 [boot debugging](skills/gem5-boot-debug/SKILL.md), plus one [example experiment](skills/gem5-spectre/SKILL.md) that runs a
