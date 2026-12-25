@@ -2,7 +2,7 @@
 
 # gem5-MCP
 
-**Ask an AI to build a computer, boot Linux on it, and stop at the very first instruction.**
+**Create gem5 boards, boot an OS on them, and debug the boot from its very first instruction. Just ask.**
 
 An [MCP](https://modelcontextprotocol.io) server and Claude Code plugin for the [gem5](https://www.gem5.org) computer simulator.
 
@@ -11,11 +11,11 @@ An [MCP](https://modelcontextprotocol.io) server and Claude Code plugin for the 
 ![gem5 v26.0](https://img.shields.io/badge/gem5-v26.0-orange.svg)
 ![python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
 
-[Quick start](#quick-start) · [What you can ask](#what-you-can-ask) · [How it works](#how-it-works) · [Spectre lab](#spectre-lab) · [Tools](#tools) · [Limits](#limits)
+[Quick start](#quick-start) · [Create](#create-a-board) · [Boot](#boot-an-os) · [Debug](#debug-the-boot) · [How it works](#how-it-works) · [Tools](#tools) · [Limits](#limits)
 
-<img src="docs/demo.svg" alt="Claude boots Linux on gem5, saves it, continues on an out-of-order CPU, and Spectre leaks 16 of 16 bytes" width="820">
+<img src="docs/demo.svg" alt="Claude creates a gem5 board, finds out why Linux does not boot, fixes it, and debugs the kernel from its first instruction" width="820">
 
-<sub>Drawn from the output of real runs on an 8-core PC. Tool calls are shortened.</sub>
+<sub>Drawn from the output of real runs. Tool calls and output are shortened.</sub>
 
 </div>
 
@@ -75,24 +75,89 @@ step-by-step help from the `guide` tool.
 
 </details>
 
-## What you can ask
+## Create a board
 
-**Build**
-> Make a 2-core board with 1 GB of memory and boot Linux to a shell.
+> Make a 2-core board with 1 GB of memory and a 64 KiB L1 data cache.
 
 > Show me what the L1 data cache is connected to.
 
-**Debug the start of a boot**
+Choose the CPU model, cores, clock, memory, caches (classic or Ruby), kernel and disk. The server writes a **normal gem5 script**
+that you can read, edit and use without this project. It then builds the board in gem5 without running it, so unconnected ports
+and bad settings show up in seconds. For anything else, the assistant can write its own gem5 script, and it gets the same check.
+
+| CPU model | Use it for |
+|---|---|
+| `kvm` | Reaching a shell in seconds |
+| `atomic` | Debugging a boot: breakpoints and full traces |
+| `timing`, `minor` | Memory timing, in-order pipeline |
+| `o3` | Out-of-order pipeline: IPC, branch prediction, caches |
+
+## Boot an OS
+
+> Boot Linux to a shell and run `uname -a` in it.
+
+> Put my program on a disk, boot Linux, and run it on the out-of-order CPU.
+
+Two Linux kernels are included in the setup, and `make_disk` makes a small bootable disk in seconds, with your files on it.
+The assistant can read the console and type into it.
+
+**Boot once, then experiment.** A Linux boot on a detailed CPU model takes many minutes. With KVM you do it once, on the real CPU:
+
+```mermaid
+flowchart LR
+    K["Boot on KVM<br/>about 3 s"] --> C[("Checkpoint<br/>about 4 s")]
+    C --> A["atomic CPU<br/>breakpoints, traces"]
+    C --> O["o3 CPU<br/>pipeline"]
+    C --> X["o3 CPU<br/>other caches"]
+```
+
+On an 8-core PC, a restored machine answered its first shell command after 7 to 9 seconds, with its memory, files and shell
+variables intact. The server refuses a board that does not match the checkpoint, instead of letting it fail in strange ways.
+
+## Debug the boot
+
 > This boot prints nothing. Find out why.
 
 > Stop at the first kernel instruction and walk me to `start_kernel`.
 
 > Break on `vfs_read` and show me who called it.
 
-**Measure**
-> Boot once, then compare IPC with a 32 KiB and a 64 KiB L1 cache.
+This is what the project is really for. Each stage of a boot has a tool that can see it:
 
-> Run the Spectre experiment, with and without the fence.
+| Where it fails | What helps |
+|---|---|
+| Before gem5 starts | `check_board`: unconnected ports, bad settings, missing `console=` or `root=` |
+| At the first instructions | `start_run(wait_for_gdb=True)`: GDB stops before the kernel runs anything |
+| Before the console works | `kernel_log`: reads the kernel's messages from the simulated memory |
+| Later in the boot | `boot_report`: how far it got, what failed, and which function each CPU is in |
+| Anywhere | `trace`: turn gem5's traces on and off while it runs, without a restart |
+
+A real `boot_report`, shortened, for a board with the wrong root disk:
+
+```
+boot reached: disk controller found
+problems found:
+- [    0.611853] VFS: Cannot open root device "sdz" or unknown-block(0,0): error -6
+  -> The kernel cannot find or read its root disk. Check root= (...)
+- [    0.613947] Kernel panic - not syncing: VFS: Unable to mount root fs on unknown-block(0,0)
+  -> Kernel panic. The message after 'not syncing' is the reason.
+```
+
+And a real session from the first instruction. There is no BIOS or boot loader: gem5 starts the kernel directly.
+
+```
+(gdb) x/3i $rip
+=> 0x1000000:   lea    0xe03f51(%rip),%rsp
+   0x1000007:   call   0x10000e0
+   0x100000c:   lea    -0x13(%rip),%rdi
+(gdb) x/s 0x90000
+0x90000: "earlyprintk=ttyS0 console=ttyS0 lpj=7999923 root=/dev/hda rw"
+(gdb) hbreak start_kernel
+(gdb) continue
+Breakpoint 1, 0xffffffff82123a96 in start_kernel ()
+```
+
+Kernels without symbols work too: the server restores the function names from the kernel's own tables.
 
 ## How it works
 
@@ -111,51 +176,6 @@ flowchart LR
 
 There is no AI in the server. The assistant decides what to do, and the server does it in gem5 and reports facts.
 
-### Boot once, then experiment
-
-A Linux boot on a detailed CPU model takes many minutes. With KVM you do it once, on the real CPU:
-
-```mermaid
-flowchart LR
-    K["Boot on KVM<br/>about 3 s"] --> C[("Checkpoint<br/>about 4 s")]
-    C --> A["atomic CPU<br/>breakpoints, traces"]
-    C --> O["o3 CPU<br/>pipeline, speculation"]
-    C --> X["o3 CPU<br/>other caches"]
-```
-
-A restored machine answered its first shell command after 7 to 9 seconds, with its memory, files and shell variables intact.
-The server refuses a board that does not match the checkpoint, instead of letting it fail in strange ways.
-
-### When a boot fails
-
-`boot_report` is the first thing to ask for. This is a real one, shortened, for a board with the wrong root disk:
-
-```
-boot reached: disk controller found
-problems found:
-- [    0.611853] VFS: Cannot open root device "sdz" or unknown-block(0,0): error -6
-  -> The kernel cannot find or read its root disk. Check root= (...)
-- [    0.613947] Kernel panic - not syncing: VFS: Unable to mount root fs on unknown-block(0,0)
-  -> Kernel panic. The message after 'not syncing' is the reason.
-```
-
-If the screen stays empty, `kernel_log` reads the kernel's messages from the simulated memory. If that is empty too,
-`start_run(wait_for_gdb=True)` stops before the first instruction and GDB walks from there.
-
-## Spectre lab
-
-The repository includes a Spectre v1 program that attacks **only its own planted secret**, and a version with a fence that
-should stop it.
-
-| Where it ran | Vulnerable | With the fence |
-|---|---|---|
-| gem5 `o3` CPU, no OS | **16/16 bytes leaked** | 0/16 |
-| gem5 `o3` CPU, inside Linux 5.15 | **16/16 bytes leaked** | 0/16 |
-| A real CPU | **16/16 bytes leaked** | 0/16 |
-
-It did not leak on gem5 at first. The [Spectre guide](skills/gem5-spectre/SKILL.md) lists the reasons, and how the pipeline
-trace showed each of them. One is an effect of gem5's CPU model that real CPUs do not have.
-
 ## Tools
 
 | Purpose | Tools |
@@ -168,8 +188,9 @@ trace showed each of them. One is an effect of gem5's CPU model that real CPUs d
 | Debugging | `boot_report` `kernel_log` `gdb` `trace` `debug_flags_list` `search_log` |
 | Results | `stats` |
 
-The plugin also has three skills, which teach the assistant how to work: [boards](skills/gem5-board/SKILL.md),
-[boot debugging](skills/gem5-boot-debug/SKILL.md) and [Spectre](skills/gem5-spectre/SKILL.md).
+The plugin also has skills, which teach the assistant how to work: [boards](skills/gem5-board/SKILL.md) and
+[boot debugging](skills/gem5-boot-debug/SKILL.md), plus one [example experiment](skills/gem5-spectre/SKILL.md) that runs a
+Spectre demo on the `o3` CPU.
 
 ## Your files
 

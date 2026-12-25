@@ -44,7 +44,7 @@ mcp = MCPServer(
         "Usual flow: create_board -> start_run(until=...) -> boot_report. "
         "To debug or measure a booted Linux: boot once with cpu='kvm', control_run(checkpoint), then start_run(restore=...) "
         "on an atomic or o3 board. That takes seconds instead of a slow boot. "
-        "Call guide() for step-by-step help on boards, early-boot debugging and Spectre."
+        "Call guide() for step-by-step help on boards and on debugging a boot from its first instruction."
     ),
 )
 
@@ -300,7 +300,7 @@ GUIDES = {"board": "gem5-board", "boot-debug": "gem5-boot-debug", "spectre": "ge
 
 @tool
 def guide(topic: str = "boot-debug") -> str:
-    """Step-by-step guidance. topic: 'board', 'boot-debug' or 'spectre'."""
+    """Step-by-step guidance. topic: 'board', 'boot-debug', or 'spectre' (an example experiment)."""
     if topic not in GUIDES:
         raise ValueError(f"topics: {list(GUIDES)}")
     return (CODE / "skills" / GUIDES[topic] / "SKILL.md").read_text()
@@ -421,7 +421,7 @@ def create_board(
     """Write an x86 board as a normal gem5 Python script in boards/<name>.py, then check that it connects.
 
     Give either disk (boot Linux) or program (run one static binary, no OS).
-    cpu: atomic (fast, best for boot debugging), timing, minor, o3 (out-of-order, needed for Spectre), kvm (fastest, no tracing).
+    cpu: atomic (fast, best for boot debugging), timing, minor, o3 (out-of-order), kvm (fastest, no tracing).
     switch_to: boot on cpu, then change to this model when the guest runs `m5 workbegin 0 0`.
     cache: none, classic, or ruby (MESI; not with atomic).
     kernel: an uncompressed vmlinux. Default: Linux 5.4, or 5.15 when cpu is kvm. Missing function names are restored.
@@ -573,8 +573,8 @@ M5_WRAPPER = '#!/bin/sh\nexec /sbin/m5.bin --addr "$@"\n'
 def make_disk(name: str, run: str = "", files: dict[str, str] | None = None, shell: bool = True, size_mb: int = 32, overwrite: bool = False) -> str:
     """Make a small bootable Linux disk (BusyBox) at disks/<name>.img. Needs no root and no big download.
 
-    run: shell commands started after boot. Files are in /root, for example 'm5 workbegin 0 0; /root/spectre'.
-    files: {guest path: file in the workspace}, for example {'/root/spectre': 'programs/spectre'}.
+    run: shell commands started after boot. Files are in /root, for example 'm5 workbegin 0 0; /root/hello'.
+    files: {guest path: file in the workspace}, for example {'/root/hello': 'programs/hello'}.
     shell: True leaves a shell on the console after run; False ends the simulation with `m5 exit`.
     """
     img = ROOT / "disks" / f"{safe_name(name)}.img"

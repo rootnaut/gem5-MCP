@@ -1,22 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 472" width="820" height="472" role="img" aria-label="Claude boots Linux on gem5, saves it, continues on an out-of-order CPU and runs Spectre, which leaks 16 of 16 bytes">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 472" width="820" height="472" role="img" aria-label="Claude creates a gem5 board, finds out why Linux does not boot, fixes it, and debugs the kernel from its first instruction">
 <rect width="820" height="472" rx="12" fill="#0d1117" stroke="#30363d"/>
 <circle cx="24" cy="22" r="6" fill="#ff5f56"/><circle cx="44" cy="22" r="6" fill="#ffbd2e"/><circle cx="64" cy="22" r="6" fill="#27c93f"/>
 <text x="410" y="27" fill="#8b949e" font-family="sans-serif" font-size="13" text-anchor="middle">Claude Code + gem5-MCP</text>
 <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15">
-<text x="24" y="74" fill="#ffffff" xml:space="preserve">&gt; Boot Linux once, save it, then run Spectre on an out-of-order CPU.</text>
-<text x="24" y="98" fill="#fff" xml:space="preserve"></text>
-<text x="24" y="122" fill="#7ee787" xml:space="preserve">● start_run(board=&quot;fast&quot;, run_id=&quot;boot&quot;, until=&quot;/ # &quot;)</text>
-<text x="24" y="146" fill="#b1bac4" xml:space="preserve">  Linux 5.15 at the shell prompt                                3.2 s</text>
-<text x="24" y="170" fill="#7ee787" xml:space="preserve">● control_run(run_id=&quot;boot&quot;, action=&quot;checkpoint&quot;)</text>
-<text x="24" y="194" fill="#b1bac4" xml:space="preserve">  whole machine saved                                           4.3 s</text>
-<text x="24" y="218" fill="#7ee787" xml:space="preserve">● start_run(board=&quot;o3&quot;, run_id=&quot;lab&quot;, restore=&quot;boot&quot;)</text>
-<text x="24" y="242" fill="#b1bac4" xml:space="preserve">  same shell, now on a detailed out-of-order CPU                8.6 s</text>
-<text x="24" y="266" fill="#7ee787" xml:space="preserve">● console_send(run_id=&quot;lab&quot;, text=&quot;/root/spectre&quot;)</text>
-<text x="24" y="290" fill="#b1bac4" xml:space="preserve">  SPECTRE cached=31 flushed=184 limit=107</text>
-<text x="24" y="314" fill="#b1bac4" xml:space="preserve">  SPECTRE byte  0: got  71 &#x27;G&#x27; score 7/8 LEAKED</text>
-<text x="24" y="338" fill="#b1bac4" xml:space="preserve">  SPECTRE byte  1: got  69 &#x27;E&#x27; score 8/8 LEAKED</text>
-<text x="24" y="362" fill="#b1bac4" xml:space="preserve">  SPECTRE byte  2: got  77 &#x27;M&#x27; score 8/8 LEAKED</text>
-<text x="24" y="386" fill="#b1bac4" xml:space="preserve">  SPECTRE byte  3: got  53 &#x27;5&#x27; score 8/8 LEAKED</text>
-<text x="24" y="410" fill="#b1bac4" xml:space="preserve">  ...</text>
-<text x="24" y="434" fill="#ffa657" xml:space="preserve">  SPECTRE RESULT 16/16 bytes recovered</text>
+<text x="24" y="74" fill="#ffffff" xml:space="preserve">&gt; Make a PC with 1 GB of memory and a 64 KiB L1, and boot Linux on it.</text>
+<text x="24" y="98" fill="#7ee787" xml:space="preserve">● create_board(name=&quot;pc&quot;, memory=&quot;1GiB&quot;, l1d=&quot;64KiB&quot;, root=&quot;/dev/hda&quot;, ...)</text>
+<text x="24" y="122" fill="#b1bac4" xml:space="preserve">  OK: gem5 built the board and all required ports are connected.</text>
+<text x="24" y="146" fill="#7ee787" xml:space="preserve">● start_run(board=&quot;pc&quot;, until=&quot;/ # &quot;)</text>
+<text x="24" y="170" fill="#ff7b72" xml:space="preserve">  KERNEL PANIC: Cannot open root device &quot;hda&quot;</text>
+<text x="24" y="194" fill="#b1bac4" xml:space="preserve">  -&gt; Check root= ... kernels from about 5.10 on name it /dev/sda</text>
+<text x="24" y="218" fill="#7ee787" xml:space="preserve">● create_board(name=&quot;pc&quot;, root=&quot;/dev/sda&quot;, ...)  ● start_run(board=&quot;pc&quot;, ...)</text>
+<text x="24" y="242" fill="#ffa657" xml:space="preserve">  BusyBox v1.36.1 built-in shell (ash)      / #</text>
+<text x="24" y="266" fill="#fff" xml:space="preserve"></text>
+<text x="24" y="290" fill="#ffffff" xml:space="preserve">&gt; Now stop at the very first instruction and take me to start_kernel.</text>
+<text x="24" y="314" fill="#7ee787" xml:space="preserve">● start_run(board=&quot;debug&quot;, wait_for_gdb=True)  ● gdb([...])</text>
+<text x="24" y="338" fill="#b1bac4" xml:space="preserve">  =&gt; 0x1000000:  lea    0xe03f51(%rip),%rsp</text>
+<text x="24" y="362" fill="#b1bac4" xml:space="preserve">     0x1000007:  call   0x10000e0</text>
+<text x="24" y="386" fill="#b1bac4" xml:space="preserve">  (gdb) hbreak start_kernel</text>
+<text x="24" y="410" fill="#b1bac4" xml:space="preserve">  (gdb) continue</text>
+<text x="24" y="434" fill="#ffa657" xml:space="preserve">  Breakpoint 1, 0xffffffff82123a96 in start_kernel ()</text>
 </g></svg>
