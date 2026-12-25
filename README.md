@@ -37,7 +37,7 @@ gem5-MCP gives an AI assistant the tools to do that work, and to **look inside t
 
 ## Quick start
 
-You need **Linux on x86-64**, **Docker**, **Python 3.11+** with `venv`, `git`, `curl`, and about 10 GB of disk space.
+You need **Linux on x86-64**, **Docker**, **Python 3.11+** with `venv`, `git` 2.29+, `curl`, and about 10 GB of disk space.
 [KVM](#do-i-need-kvm) is optional, but makes boots far faster. There is no API key: the server runs on your PC.
 
 **1. Install the plugin.** In a Claude Code session:
