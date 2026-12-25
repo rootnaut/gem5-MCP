@@ -1,0 +1,22 @@
+#!/bin/sh
+# Starts the MCP server. The first start makes a private Python environment.
+# Only MCP messages may go to stdout, so everything else goes to stderr.
+set -e
+code=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
+if [ -z "$GEM5MCP_HOME" ]; then
+    # A checkout that already holds gem5 is its own workspace.
+    if [ -e "$code/gem5/SConstruct" ]; then GEM5MCP_HOME=$code; else GEM5MCP_HOME=$HOME/gem5-mcp; fi
+fi
+export GEM5MCP_HOME
+mkdir -p "$GEM5MCP_HOME"
+venv=$GEM5MCP_HOME/.venv
+if ! "$venv/bin/python" -c 'import mcp.server.mcpserver' 2>/dev/null; then
+    exec 9>"$GEM5MCP_HOME/.venv.lock"
+    flock 9 # two sessions may start at once
+    if ! "$venv/bin/python" -c 'import mcp.server.mcpserver' 2>/dev/null; then
+        python3 -m venv "$venv" >&2 || { echo "gem5-mcp needs Python 3.11+ with venv (Debian/Ubuntu: apt install python3-venv)" >&2; exit 1; }
+        "$venv/bin/pip" install -q --disable-pip-version-check 'mcp>=2.4,<3' >&2
+    fi
+    exec 9>&-
+fi
+exec "$venv/bin/python" "$code/server.py"

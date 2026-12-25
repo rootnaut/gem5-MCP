@@ -1,0 +1,15 @@
+# Workspace files: made by the server when this checkout is its own workspace
+/.venv/
+/.venv.lock
+/gem5/
+/boards/
+/disks/
+/programs/
+/resources/
+/runs/
+/m5out/
+/build.log
+
+__pycache__/
+.pytest_cache/
+.claude/settings.local.json

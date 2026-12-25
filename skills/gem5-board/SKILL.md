@@ -1,0 +1,42 @@
+---
+name: gem5-board
+description: Use when creating, connecting, checking or changing a gem5 board or machine (CPU, caches, memory, disk, devices) with the gem5 MCP tools.
+---
+
+# Build a gem5 board
+
+1. `setup_status`. If something is missing, `setup_build`, then check again.
+2. Choose the workload:
+   - One program, no OS: `compile_guest`, then `create_board(program="programs/x")`. Fastest way to test CPU and cache settings.
+   - Linux: `make_disk`, then `create_board(disk="disks/x.img")`.
+3. Choose the CPU:
+
+| CPU | Use it for |
+|---|---|
+| `atomic` | boot debugging: full tracing, breakpoints, exact replay. About 1 million instructions per second, so a full Linux boot takes many minutes |
+| `timing` | memory timing with a simple CPU |
+| `minor` | in-order pipeline |
+| `o3` | out-of-order and speculation (Spectre, IPC studies); slow |
+| `kvm` | reaching a shell in seconds. No instruction trace, no breakpoints, and guest timing is not realistic |
+
+   To study a program under Linux, boot on `kvm` with `switch_to="o3"` and have the guest run `m5 workbegin 0 0` just before the program.
+4. Read the result of `check_board`. It builds every part without simulating, so wiring mistakes show up in seconds. Fix every WARNING before booting.
+5. `board_map(name, filter="l1d", ports=True)` shows a part's parameters and what it is connected to.
+6. `start_run(board, until="/ # ")` starts it and waits for the shell. It returns early on a kernel panic.
+
+## Boot once, then experiment
+
+A Linux boot on `atomic` or `o3` takes many minutes. Do it once on KVM and continue elsewhere:
+
+1. `create_board(cpu="kvm", disk=D)` and `create_board(cpu="o3", disk=D, kernel="resources/vmlinux-5.15.180")`, without `switch_to`.
+2. `start_run(kvm_board, run_id="boot", until="/ # ")`, then `control_run("boot", "checkpoint")`.
+3. `start_run(o3_board, restore="boot")`, as often as needed. CPU model and caches may differ; kernel, disk, memory and cores may not.
+
+## Anything create_board cannot express
+
+Generated boards are normal gem5 scripts. Read `boards/<name>.py`, change it, and save it with `write_board`. ARM and RISC-V boards, extra
+devices, other branch predictors and other caches all go this way. A non-x86 machine needs `setup_build(isa="ARM")` first, and
+`isa="ARM"` on `check_board` and `start_run`.
+
+Connection rules when wiring by hand: a CPU-side port connects to a memory-side port. Buses take many connections, other ports take one.
+Every CPU needs its interrupt controller, and devices need both an address range and a path from the CPU (bridge or I/O bus).

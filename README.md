@@ -1,1 +1,237 @@
+<div align="center">
+
 # gem5-MCP
+
+**Ask an AI to build a computer, boot Linux on it, and stop at the very first instruction.**
+
+An [MCP](https://modelcontextprotocol.io) server and Claude Code plugin for the [gem5](https://www.gem5.org) computer simulator.
+
+[![tests](https://github.com/rootnaut/gem5-MCP/actions/workflows/tests.yml/badge.svg)](https://github.com/rootnaut/gem5-MCP/actions/workflows/tests.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![gem5 v26.0](https://img.shields.io/badge/gem5-v26.0-orange.svg)
+![python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
+
+[Quick start](#quick-start) · [What you can ask](#what-you-can-ask) · [How it works](#how-it-works) · [Spectre lab](#spectre-lab) · [Tools](#tools) · [Limits](#limits)
+
+<img src="docs/demo.svg" alt="Claude boots Linux on gem5, saves it, continues on an out-of-order CPU, and Spectre leaks 16 of 16 bytes" width="820">
+
+<sub>Drawn from the output of real runs on an 8-core PC. Tool calls are shortened.</sub>
+
+</div>
+
+## Why
+
+gem5 can simulate a whole computer, down to each instruction in the CPU pipeline. It is also hard to start with: a long build,
+Python board scripts, slow boots, and a black screen when something goes wrong.
+
+gem5-MCP gives an AI assistant the tools to do that work, and to **look inside the machine when it fails**.
+
+| | gem5 by hand | with gem5-MCP |
+|---|---|---|
+| **Install** | Find and install the build dependencies | One request. Everything is built in Docker |
+| **Make a board** | Write a Python script and connect the parts | "2 cores, 1 GB, 64 KiB L1". You get a normal gem5 script you can edit |
+| **Wiring mistakes** | Found when the run crashes | Found in seconds, before the run |
+| **Reach a shell on a detailed CPU** | Many minutes for each run | Boot once in seconds, save, continue on any CPU model |
+| **The boot hangs** | Read raw traces | A report: how far it got, what failed, where each CPU is |
+| **Stripped kernel** | `0xffffffff8139cdc0 in ?? ()` | `0xffffffff8139cdc0 in vfs_read ()` |
+
+## Quick start
+
+You need **Linux on x86-64**, **Docker**, **Python 3.11+** with `venv`, `git`, `curl`, and about 10 GB of disk space.
+[KVM](#do-i-need-kvm) is optional, but makes boots far faster. There is no API key: the server runs on your PC.
+
+**1. Install the plugin.** In a Claude Code session:
+
+```
+/plugin install gem5-mcp --marketplace rootnaut/gem5-MCP
+```
+
+**2. Build gem5, once.** Start a new session and ask:
+
+> Set up gem5 and tell me when it is ready.
+
+This downloads gem5, compiles it in the background and fetches two test kernels. The compile is long, but it happens only once.
+Ask for the status whenever you like.
+
+**3. Use it.**
+
+> Boot Linux on gem5 and show me the first instructions the kernel runs.
+
+<details>
+<summary><b>Other MCP clients</b></summary>
+
+Any client that can start a stdio MCP server works. Clone this repository and point the client to the start script:
+
+```json
+{
+  "mcpServers": {
+    "gem5": { "command": "/path/to/gem5-MCP/scripts/gem5-mcp" }
+  }
+}
+```
+
+The first start creates a private Python environment, so it takes a little longer. Clients without skills get the same
+step-by-step help from the `guide` tool.
+
+</details>
+
+## What you can ask
+
+**Build**
+> Make a 2-core board with 1 GB of memory and boot Linux to a shell.
+
+> Show me what the L1 data cache is connected to.
+
+**Debug the start of a boot**
+> This boot prints nothing. Find out why.
+
+> Stop at the first kernel instruction and walk me to `start_kernel`.
+
+> Break on `vfs_read` and show me who called it.
+
+**Measure**
+> Boot once, then compare IPC with a 32 KiB and a 64 KiB L1 cache.
+
+> Run the Spectre experiment, with and without the fence.
+
+## How it works
+
+```mermaid
+flowchart LR
+    U["You"] --> A["Claude Code<br/>or another MCP client"]
+    A <-->|MCP| S["gem5-MCP server<br/>23 tools, 3 guides"]
+    subgraph D["Docker container"]
+        G["gem5"] --> L["Simulated PC<br/>Linux or one program"]
+        B["GDB"] --> G
+    end
+    S -->|starts, controls, saves| G
+    S -->|registers, breakpoints| B
+    L -->|console| S
+```
+
+There is no AI in the server. The assistant decides what to do, and the server does it in gem5 and reports facts.
+
+### Boot once, then experiment
+
+A Linux boot on a detailed CPU model takes many minutes. With KVM you do it once, on the real CPU:
+
+```mermaid
+flowchart LR
+    K["Boot on KVM<br/>about 3 s"] --> C[("Checkpoint<br/>about 4 s")]
+    C --> A["atomic CPU<br/>breakpoints, traces"]
+    C --> O["o3 CPU<br/>pipeline, speculation"]
+    C --> X["o3 CPU<br/>other caches"]
+```
+
+A restored machine answered its first shell command after 7 to 9 seconds, with its memory, files and shell variables intact.
+The server refuses a board that does not match the checkpoint, instead of letting it fail in strange ways.
+
+### When a boot fails
+
+`boot_report` is the first thing to ask for. This is a real one, shortened, for a board with the wrong root disk:
+
+```
+boot reached: disk controller found
+problems found:
+- [    0.611853] VFS: Cannot open root device "sdz" or unknown-block(0,0): error -6
+  -> The kernel cannot find or read its root disk. Check root= (...)
+- [    0.613947] Kernel panic - not syncing: VFS: Unable to mount root fs on unknown-block(0,0)
+  -> Kernel panic. The message after 'not syncing' is the reason.
+```
+
+If the screen stays empty, `kernel_log` reads the kernel's messages from the simulated memory. If that is empty too,
+`start_run(wait_for_gdb=True)` stops before the first instruction and GDB walks from there.
+
+## Spectre lab
+
+The repository includes a Spectre v1 program that attacks **only its own planted secret**, and a version with a fence that
+should stop it.
+
+| Where it ran | Vulnerable | With the fence |
+|---|---|---|
+| gem5 `o3` CPU, no OS | **16/16 bytes leaked** | 0/16 |
+| gem5 `o3` CPU, inside Linux 5.15 | **16/16 bytes leaked** | 0/16 |
+| A real CPU | **16/16 bytes leaked** | 0/16 |
+
+It did not leak on gem5 at first. The [Spectre guide](skills/gem5-spectre/SKILL.md) lists the reasons, and how the pipeline
+trace showed each of them. One is an effect of gem5's CPU model that real CPUs do not have.
+
+## Tools
+
+| Purpose | Tools |
+|---|---|
+| Set up | `setup_status` `setup_build` `guide` |
+| Boards | `create_board` `write_board` `check_board` `board_map` |
+| Guest software | `compile_guest` `make_disk` |
+| Runs | `start_run` `wait_for` `list_runs` `stop_run` `control_run` |
+| Console | `console_read` `console_send` |
+| Debugging | `boot_report` `kernel_log` `gdb` `trace` `debug_flags_list` `search_log` |
+| Results | `stats` |
+
+The plugin also has three skills, which teach the assistant how to work: [boards](skills/gem5-board/SKILL.md),
+[boot debugging](skills/gem5-boot-debug/SKILL.md) and [Spectre](skills/gem5-spectre/SKILL.md).
+
+## Your files
+
+Everything you make is in `~/gem5-mcp`: boards, disks, programs and runs. Updating or removing the plugin does not touch it.
+Set `GEM5MCP_HOME` to use another folder. Boards are normal gem5 scripts, so you can use them without this project.
+
+## Limits
+
+- `create_board` makes x86 boards. Scripts for ARM and RISC-V can be used with `write_board`, but **have not been tested**.
+- Breakpoints do not work on the KVM CPU, which is a gem5 limit. Save a checkpoint and continue on `atomic`.
+- GDB does not work on boards with more than one KVM core.
+- Checkpoints with several cores or Ruby caches have not been tested. Take the checkpoint before a CPU switch.
+- Function names can be restored for x86-64 kernels from Linux 4.6 to 6.3. Tested with 5.4 and 5.15.
+- The Linux 5.4 kernel does not boot on KVM on hosts with split-lock protection. The default there is 5.15.
+
+## Questions
+
+#### Do I need KVM?
+
+No. Without it, Linux boots on the `atomic` CPU, which takes more than 10 minutes to reach a shell. Debugging the first
+instructions, and running programs without an OS, do not need KVM. To enable it, your user needs access to `/dev/kvm`.
+
+#### Is it safe?
+
+gem5 runs in a container as your user, not as root. The container can write to the workspace folder. Board scripts are Python
+programs, so read a script from someone else before you run it. The server needs access to Docker, which is a powerful
+permission on any PC.
+
+#### Why does it patch gem5?
+
+Two bugs in gem5 v26.0 got in the way. The [patches](patches) are small, and are applied during the build:
+
+- `xchg %rax,%r8` did nothing, which crashed BusyBox. It is reported as [gem5 #3880](https://github.com/gem5/gem5/issues/3880).
+- gem5 stopped when GDB attached after a CPU switch. [Details and a test script](docs/gem5-gdb-after-cpu-switch.md).
+
+#### The build failed
+
+Ask for the setup status: it shows the end of the build log. The most common cause is too little memory, so ask for a build
+with fewer jobs. Each job can need about 2 GB.
+
+## Contributing
+
+Reports of boards that do not boot are very welcome, with the output of `boot_report`. Good places to start are ARM and RISC-V
+boards, checkpoints with several cores, and more kernels.
+
+```bash
+git clone https://github.com/rootnaut/gem5-MCP && cd gem5-MCP
+python3 -m venv .venv && .venv/bin/pip install "mcp>=2.4,<3" pytest
+.venv/bin/pytest -q tests/test_unit.py   # seconds, needs no gem5
+.venv/bin/pytest -q tests                # everything, about 90 s once gem5 is built
+```
+
+[`server.py`](server.py) holds the tools, [`launch.py`](launch.py) runs inside gem5, and [`symbols.py`](symbols.py) restores
+kernel function names.
+
+## License
+
+[MIT](LICENSE). gem5 is a separate project with its own license, and is downloaded during setup. This project is not
+affiliated with the gem5 project or Anthropic.
+
+<div align="center">
+
+**If this saved you a gem5 headache, a ⭐ helps others find it.**
+
+</div>

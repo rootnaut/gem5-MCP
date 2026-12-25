@@ -1,0 +1,16 @@
+{
+  "name": "gem5-mcp",
+  "displayName": "gem5 MCP",
+  "version": "0.1.0",
+  "description": "Build, boot and debug gem5 simulated computers by asking: Linux boots, first-instruction GDB, checkpoints, Spectre experiments.",
+  "author": { "name": "rootnaut", "url": "https://github.com/rootnaut" },
+  "homepage": "https://github.com/rootnaut/gem5-MCP",
+  "repository": "https://github.com/rootnaut/gem5-MCP",
+  "license": "MIT",
+  "keywords": ["gem5", "mcp", "computer-architecture", "simulator", "linux-kernel", "gdb", "spectre", "x86"],
+  "mcpServers": {
+    "gem5": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/gem5-mcp"
+    }
+  }
+}

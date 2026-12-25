@@ -1,0 +1,113 @@
+"""Fast tests: no Docker, no gem5."""
+import struct
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import server as s
+
+
+def test_boot_stage_reports_the_furthest_point():
+    assert s.boot_stage("") is None
+    log = "Linux version 5.4\nMemory: 100K/200K\nVFS: Mounted root (ext4)\n"
+    assert s.boot_stage(log) == "root filesystem mounted"
+
+
+def test_missing_root_disk_is_explained():
+    log = "x\nKernel panic - not syncing: VFS: Unable to mount root fs on unknown-block(0,0)\ny"
+    found = s.problems(log, s.PROBLEMS)
+    assert "root=" in found[0] and "Unable to mount root fs" in found[0]
+    assert s.problems("Linux version 5.4\nall fine", s.PROBLEMS) == []
+
+
+def test_lint_boot():
+    assert s.lint_boot("console=ttyS0 earlyprintk=ttyS0 root=/dev/hda", "k", True) == []
+    assert len(s.lint_boot("quiet", "k", False)) == 4
+
+
+def test_stats_use_the_last_filled_block():
+    text = ("---------- Begin Simulation Statistics ----------\nsimInsts 5 # x\n---------- End\n"
+            "---------- Begin Simulation Statistics ----------\nsimInsts 9 # x\nipc nan # y\n---------- End\n"
+            "---------- Begin Simulation Statistics ----------\n")
+    assert s.parse_stats(text)["simInsts"] == 9
+    assert s.parse_stats("") == {}
+
+
+@pytest.mark.parametrize("name", ["../x", "", "a b", "-rf", "a/b", "x" * 60])
+def test_bad_names_are_refused(name):
+    with pytest.raises(ValueError):
+        s.safe_name(name)
+
+
+def test_files_outside_the_workspace_are_refused():
+    with pytest.raises(ValueError):
+        s.inside("/etc/passwd")
+    with pytest.raises(ValueError):
+        s.inside("boards/../../../../../etc/passwd")
+
+
+@pytest.mark.parametrize("kw", [
+    dict(cpu="z80", disk="x"), dict(), dict(disk="x", program="y"),
+    dict(cache="ruby", cpu="atomic", disk="x"), dict(disk="x", memory='1GiB"); evil('),
+])
+def test_bad_board_options_are_refused(kw):
+    with pytest.raises(ValueError):
+        s.create_board("t", **kw)
+
+
+@pytest.mark.parametrize("switch_to", ["", "o3"])
+@pytest.mark.parametrize("cache", ["none", "classic", "ruby"])
+@pytest.mark.parametrize("program", ["", "/p"])
+def test_generated_boards_are_valid_python(switch_to, cache, program):
+    code = s.board_script("t", "timing", 2, "1GiB", "3GHz", cache, "32KiB", "32KiB", "256KiB", switch_to,
+                          "/k", "/d", "/dev/hda", ["init='x'"], program, ["a'b"])
+    compile(code, "board", "exec")
+
+
+def test_objects_walks_the_config_tree():
+    cfg = {"type": "Root", "cxx_class": "Root", "path": "root",
+           "board": {"type": "System", "cxx_class": "S", "path": "board",
+                     "workload": {"type": "W", "cxx_class": "W", "path": "board.workload", "object_file": "/k"}}}
+    assert [p for p, _ in s.objects(cfg)] == ["root", "board", "board.workload"]
+    assert json.dumps(cfg)
+
+
+def test_printk_buffer_text_survives_binary_headers():
+    assert s.printable(b"\x00\x01\x80Linux version 5.4\x00\x00\x07ab\x00Memory: ok") == "Linux version 5.4\nMemory: ok"
+
+
+@pytest.mark.skipif(not s.KERNEL.exists(), reason="no kernel")
+def test_recovered_kernel_names_match_the_real_symbol_table():
+    elf = s.KERNEL.read_bytes()
+    heads, _ = s.symbols.sections(elf)
+    table = next(h for h in heads if h[1] == s.symbols.SHT_SYMTAB)
+    names, real = heads[table[6]][4], set()
+    for at in range(table[4], table[4] + table[5], 24):
+        name, _, _, _, address, _ = struct.unpack_from("<IBBHQQ", elf, at)
+        real.add((address, elf[names + name:elf.index(b"\0", names + name)].decode()))
+    found = s.symbols.kallsyms(elf)
+    assert len(found) > 30000
+    assert all((address, name) in real for address, _, name in found)
+
+
+def test_a_file_that_is_no_kernel_is_left_alone(tmp_path):
+    f = tmp_path / "Image"
+    f.write_bytes(b"not a kernel" * 100)
+    assert s.named_kernel(f) == f
+
+
+def test_ring_buffer_messages_are_ordered_and_cut_at_their_length():
+    def desc(state, begin, end):
+        return struct.pack("<3Q", state << 62, begin, end)
+
+    def info(seq, ns, size):
+        return struct.pack("<QQH", seq, ns, size).ljust(88, b"\0")
+
+    data = bytearray(64)
+    data[8:14] = b"wrapXX"  # stored at the start because it did not fit at the end
+    data[24:34] = b"firstSTALE"
+    out = s.ring_text(desc(2, 48, 64 + 16) + desc(1, 16, 32) + desc(3, 0, 16), info(8, 2_000_001_999, 4) + info(7, 1_000, 5) + info(1, 0, 5), bytes(data))
+    assert out == "[    0.000001] first\n[    2.000001] wrap"

@@ -1,0 +1,14 @@
+diff --git a/src/base/remote_gdb.cc b/src/base/remote_gdb.cc
+index 9f1b812..56a2e75 100644
+--- a/src/base/remote_gdb.cc
++++ b/src/base/remote_gdb.cc
+@@ -534,6 +534,9 @@ BaseRemoteGDB::replaceThreadContext(ThreadContext *_tc)
+     auto it = threads.find(_tc->contextId());
+     panic_if(it == threads.end(), "No context with ID %d found.",
+             _tc->contextId());
++    // The selected context may be the one that is going away.
++    if (tc == it->second)
++        tc = _tc;
+     it->second = _tc;
+ }
+ 

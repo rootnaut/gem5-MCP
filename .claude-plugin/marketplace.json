@@ -1,0 +1,12 @@
+{
+  "name": "rootnaut",
+  "description": "gem5 tools for Claude Code",
+  "owner": { "name": "rootnaut" },
+  "plugins": [
+    {
+      "name": "gem5-mcp",
+      "source": "./",
+      "description": "Build, boot and debug gem5 simulated computers by asking."
+    }
+  ]
+}
