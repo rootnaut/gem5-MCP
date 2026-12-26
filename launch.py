@@ -86,13 +86,18 @@ real_fix = sim_module._fix_all_objects
 
 def fix_all_objects(root):
     """One KVM core needs no event queue of its own. Sharing the main queue keeps gem5 out of
-    parallel mode, in which attaching GDB aborts the simulation (assert in eventq.cc)."""
+    parallel mode, in which attaching GDB aborts the simulation (assert in eventq.cc).
+    Also gives every serial port a socket of its own."""
     real_fix(root)
     kvm_cores = [o for o in root.descendants() if "KvmCPU" in type(o).__name__]
     if len(kvm_cores) == 1:
         for obj in root.descendants():
             obj.eventq_index = 0
         root.sim_quantum = 0
+    # ARM boards have four serial ports. The console is the one nearest the board; the others may not take its socket.
+    terminals = sorted((o for o in root.descendants() if isinstance(o, Terminal)), key=lambda o: o.path().count("."))
+    for n, obj in enumerate(terminals[1:], 2):
+        obj.port = f"{RUN}/console{n}.sock"
 
 
 sim_module._fix_all_objects = fix_all_objects

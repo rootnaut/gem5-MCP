@@ -405,7 +405,7 @@ processor = SimpleSwitchableProcessor(
         board_import = f"from gem5.components.boards.{arch}_board import {board} as Board"
         args = {"x86": ["earlyprintk=ttyS0", "console=ttyS0", "lpj=7999923"],
                 "arm": ["earlycon=pl011,0x1c090000", "console=ttyAMA0", "lpj=19988480", "norandmaps", f"mem={memory}"],
-                "riscv": ["earlycon=sbi", "console=ttyS0"]}[arch] + [f"root={root}", "rw", *kernel_args]
+                "riscv": ["earlycon=uart8250,mmio,0x10000000", "console=ttyS0"]}[arch] + [f"root={root}", "rw", *kernel_args]
         bootloader = f"\n    bootloader=BootloaderResource({str(ARM_BOOTLOADER)!r})," if arch == "arm" else ""
         workload = f"""board.set_kernel_disk_workload(
     kernel=KernelResource({kernel!r}),
@@ -966,6 +966,11 @@ def open_gdb(run_id):
         if time.time() > end or not state(run_id).get("running"):
             raise ValueError("gem5 never opened its GDB socket\n" + outcome(d))
         time.sleep(0.2)
+    # A session that was closed while the guest ran leaves its GDB behind, and gem5 accepts only one.
+    # Interrupt it so that it leaves properly: gem5 hangs forever if a GDB is killed (try_getbyte in remote_gdb.cc).
+    sh(["docker", "exec", container(run_id), "sh", "-c",
+        'for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = gdb-multiarch ] && kill -INT ${p#/proc/} && '
+        'timeout 10 sh -c "while [ -e $p ]; do sleep 0.1; done"; done; true'])
     g = Gdb(run_id, find_workload(d).get("object_file"))
     out = g.command(f"target remote {d}/gdb.sock", timeout=90)
     if "error:" in out:
@@ -990,7 +995,8 @@ def gdb(run_id: str, commands: list[str], timeout: int = 60) -> str:
 
     Attaching pauses the guest. Examples: ['info registers'], ['hbreak start_kernel', 'continue', 'bt'],
     ['x/8i $rip']. Send ['interrupt'] if a continue timed out, and ['detach'] to let the guest run on.
-    Before the kernel turns on its own page tables it runs at physical addresses: symbol address - 0xffffffff80000000.
+    In a kernel, a breakpoint on a function name stops at its very first instruction.
+    Before an x86 kernel turns on its own page tables it runs at physical addresses: symbol address - 0xffffffff80000000.
     """
     g = open_gdb(run_id)
     out = []
@@ -998,6 +1004,10 @@ def gdb(run_id: str, commands: list[str], timeout: int = 60) -> str:
         out.append("WARNING: the guest is on the KVM CPU, where breakpoints never hit and stepping does not work. "
                    "Use control_run(checkpoint) and start_run(restore=...) on a cpu='atomic' board, or switch_cpu.")
     for c in commands:
+        if find_workload(run_dir(run_id)).get("object_file"):
+            # GDB steps over a function's first instructions by reading them, but early in boot the kernel's
+            # addresses are not mapped yet, so it would place the breakpoint wrongly. "*name" is exact.
+            c = re.sub(r"^\s*(t?h?b(?:r|re|rea|reak)?)\s+([A-Za-z_]\w*)\s*$", r"\1 *\2", c)
         if c.strip() in ("detach", "quit"):
             leave_gdb(run_id)
             out.append(f"(gdb) {c}\ndetached, the guest is running")
@@ -1063,7 +1073,7 @@ def kernel_log(run_id: str) -> str:
     def number(expression):
         m = re.search(r"= (?:\(.*?\) )?(\d+)", g.command(f"p/u {expression}"))
         if not m:
-            raise ValueError("could not read the kernel log: the kernel may have no symbols, or its page tables are not up yet "
+            raise ValueError("could not read the kernel log: the kernel may have no symbols, or only those of functions (the default RISC-V kernel), or its page tables are not up yet "
                              "(see where in boot_report)")
         return int(m[1])
 

@@ -103,6 +103,17 @@ The setup fetches the kernels, and `make_disk` makes a small bootable disk in se
 system, **Alpine Linux**, or a root filesystem that you give it.
 The assistant can read the console and type into it.
 
+> Boot Alpine Linux on a RISC-V board and stop at `start_kernel`.
+
+| | Boots to a shell | Stops at the first instruction and at `start_kernel` | KVM |
+|---|---|---|---|
+| **x86-64** | Linux 5.4 and 5.15, BusyBox or Alpine | yes | yes |
+| **ARM** (64-bit) | Linux 5.15, Alpine | yes | no |
+| **RISC-V** (64-bit) | Linux 5.10, Alpine | yes | no |
+
+ARM and RISC-V need a gem5 built for them: ask to set up gem5 for `ALL`. That build took 81 minutes on the same PC, and the
+folder then uses about 16 GB.
+
 **Boot once, then experiment.** A Linux boot on a detailed CPU model takes many minutes. With KVM you do it once, on the real CPU:
 
 ```mermaid
@@ -210,11 +221,12 @@ Set `GEM5MCP_HOME` to use another folder. Boards are normal gem5 scripts, so you
 
 ## Limits
 
-- `create_board` makes x86 boards. Scripts for ARM and RISC-V can be used with `write_board`, but **have not been tested**.
+- ARM and RISC-V boards are tested with one core on the `atomic` CPU. KVM needs an x86 board, so on ARM and RISC-V there is no fast boot.
 - Breakpoints do not work on the KVM CPU, which is a gem5 limit. Save a checkpoint and continue on `atomic`.
 - GDB does not work on boards with more than one KVM core.
 - Checkpoints with several cores or Ruby caches have not been tested. Take the checkpoint before a CPU switch.
-- Function names can be restored for x86-64 kernels from Linux 4.6 to 6.3. Tested with 5.4 and 5.15.
+- Function names can be restored for x86-64 and RISC-V kernels from Linux 4.6 to 6.3. Tested with 5.4 and 5.15 on x86, 5.10 on RISC-V.
+- `kernel_log` does not work with the default RISC-V kernel, which holds the names of functions only. Its messages are on the console.
 - The Linux 5.4 kernel does not boot on KVM on hosts with split-lock protection. The default there is 5.15.
 
 ## Questions
@@ -245,13 +257,13 @@ with fewer jobs. Each job can need about 2 GB.
 ## Contributing
 
 Reports of boards that do not boot are very welcome, with the output of `boot_report`. Good places to start are ARM and RISC-V
-boards, checkpoints with several cores, and more kernels.
+boards with several cores or an `o3` CPU, checkpoints with several cores, and more kernels.
 
 ```bash
 git clone https://github.com/rootnaut/gem5-MCP && cd gem5-MCP
 python3 -m venv .venv && .venv/bin/pip install "mcp>=2.4,<3" pytest
 .venv/bin/pytest -q tests/test_unit.py   # seconds, needs no gem5
-.venv/bin/pytest -q tests                # everything, about 90 s once gem5 is built
+.venv/bin/pytest -q tests                # everything, 2 minutes once gem5 is built, 6 with ARM and RISC-V
 ```
 
 [`server.py`](server.py) holds the tools, [`launch.py`](launch.py) runs inside gem5, and [`symbols.py`](symbols.py) restores

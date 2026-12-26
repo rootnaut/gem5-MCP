@@ -1,4 +1,4 @@
-"""Give a stripped x86-64 vmlinux its function names back.
+"""Give a stripped x86-64 or RISC-V vmlinux its function names back.
 
 Linux keeps a compressed copy of its symbol table (kallsyms) for its own crash
 messages. This reads it and writes a copy of the kernel with a normal ELF symbol
@@ -9,7 +9,7 @@ import struct
 import time
 from pathlib import Path
 
-SHT_SYMTAB, SHT_STRTAB = 2, 3
+SHT_SYMTAB, SHT_STRTAB, SHT_NOBITS = 2, 3, 8
 SHN_ABS = 0xFFF1
 
 
@@ -85,6 +85,8 @@ def kallsyms(elf):
         raise ValueError("unsupported kallsyms layout")
     base, = struct.unpack_from("<Q", elf, start - 8)
     offsets = struct.unpack_from(f"<{n}i", elf, start - 8 - up(4 * n, 8))
+    if min(offsets) >= 0:  # no absolute per-CPU symbols (all but x86): every offset counts from the base
+        return [(base + o, name[0], name[1:]) for o, name in zip(offsets, names) if name]
     # Negative offsets are relative to the base; the others are absolute (per-CPU variables).
     return [(o if o >= 0 else base - 1 - o, name[0], name[1:]) for o, name in zip(offsets, names) if name]
 
@@ -94,6 +96,11 @@ def add_symbols(src, dst):
     elf = Path(src).read_bytes()
     heads, table = sections(elf)
     symbols = kallsyms(elf)
+    # A kernel packed in a boot loader has no section at its own addresses, and GDB ignores symbols without one.
+    low, high = min(s[0] for s in symbols), max(s[0] for s in symbols)
+    if not any(s[2] & 2 and s[3] <= high and low < s[3] + s[5] for s in heads):
+        extra = struct.pack("<II4QIIQQ", 0, SHT_NOBITS, 6, low, 0, high + 1 - low, 0, 0, 1, 0)
+        heads, table = heads + [struct.unpack("<II4QIIQQ", extra)], table + extra
     alloc = sorted((s[3], s[3] + s[5], i) for i, s in enumerate(heads) if s[2] & 2 and s[3])
     starts = [a[0] for a in alloc]
     addresses = sorted({a for a, _, _ in symbols})

@@ -10,6 +10,8 @@ description: Use when creating, connecting, checking or changing a gem5 board or
    - One program, no OS: `compile_guest`, then `create_board(program="programs/x")`. Fastest way to test CPU and cache settings.
    - Linux: `make_disk`, then `create_board(disk="disks/x.img")`. `make_disk(system="alpine")` gives Alpine Linux instead of a bare
      BusyBox; `system` also takes the path of a root filesystem .tar.gz.
+   - ARM or RISC-V: `setup_build(isa="ALL")` once, then pass the same `arch="arm"` or `arch="riscv"` to `compile_guest`, `make_disk`
+     and `create_board`. No KVM there: use `cpu="atomic"`. Linux reaches the shell in a few minutes.
 3. Choose the CPU:
 
 | CPU | Use it for |
@@ -40,9 +42,8 @@ run. Then `pipeline(run_id, pattern=...)`. It also saves `konata.log`, which the
 
 ## Anything create_board cannot express
 
-Generated boards are normal gem5 scripts. Read `boards/<name>.py`, change it, and save it with `write_board`. ARM and RISC-V boards, extra
-devices, other branch predictors and other caches all go this way. A non-x86 machine needs `setup_build(isa="ARM")` first, and
-`isa="ARM"` on `check_board` and `start_run`.
+Generated boards are normal gem5 scripts. Read `boards/<name>.py`, change it, and save it with `write_board`. Extra devices, other
+branch predictors and other caches all go this way.
 
 Connection rules when wiring by hand: a CPU-side port connects to a memory-side port. Buses take many connections, other ports take one.
 Every CPU needs its interrupt controller, and devices need both an address range and a path from the CPU (bridge or I/O bus).

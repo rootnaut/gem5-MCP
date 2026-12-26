@@ -95,6 +95,15 @@ def test_recovered_kernel_names_match_the_real_symbol_table():
     assert all((address, name) in real for address, _, name in found)
 
 
+@pytest.mark.skipif(not s.RISCV_KERNEL.exists(), reason="the RISC-V kernel is not downloaded")
+def test_names_of_a_riscv_kernel_inside_its_boot_loader(tmp_path):
+    s.symbols.add_symbols(s.RISCV_KERNEL, tmp_path / "k")
+    found = {name: address for address, _, name in s.symbols.kallsyms(s.RISCV_KERNEL.read_bytes())}
+    assert found["start_kernel"] == 0xFFFFFFE000002638
+    heads, _ = s.symbols.sections((tmp_path / "k").read_bytes())
+    assert any(h[3] <= found["start_kernel"] < h[3] + h[5] for h in heads)  # GDB ignores names outside sections
+
+
 def test_a_file_that_is_no_kernel_is_left_alone(tmp_path):
     f = tmp_path / "Image"
     f.write_bytes(b"not a kernel" * 100)

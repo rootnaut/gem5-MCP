@@ -144,6 +144,13 @@ def test_pipeline_view(run):
     assert lines[0].startswith("O3PipeView:fetch:") and lines[-1].startswith("O3PipeView:retire:")
 
 
+def test_gdb_left_behind_by_a_closed_session(run):
+    rid = run(program("loop", "int main(void){for(volatile int i=0;;i++); return 0;}", "atomic"))
+    assert "still running" in s.gdb(rid, ["continue"], timeout=3)
+    s.gdbs.pop(rid).proc.kill()  # what closing the editor does
+    assert "= 0x" in s.gdb(rid, ["p/x $pc", "detach"])
+
+
 @pytest.mark.parametrize("arch", ["arm", "riscv"])
 def test_other_architectures(run, arch):
     if not {s.ARCHES[arch][0], "ALL"} & {p.parent.name for p in s.GEM5.glob("build/*/gem5.opt")}:
@@ -155,9 +162,17 @@ def test_other_architectures(run, arch):
     s.make_disk(name, arch=arch, overwrite=True)
     assert "OK: gem5 built" in s.create_board(f"{name}-os", arch=arch, disk=f"disks/{name}.img", overwrite=True)
     rid = run(f"{name}-os", wait_for_gdb=True)
-    assert "= 0x" in s.gdb(rid, ["p/x $pc", "x/2i $pc", "detach"])
+    out = s.gdb(rid, ["p/x $pc", "hbreak start_kernel", "continue", "info symbol $pc", "detach"])
+    assert "= 0x" in out and "start_kernel in section" in out
     assert "matched" in s.wait_for(rid, "Linux version", 60)
-    assert "RUNNING" in s.boot_report(rid)
+    assert "matched" in s.wait_for(rid, "GEM5MCP_RUN_DONE", 400)
+    assert {"arm": "aarch64", "riscv": "riscv64"}[arch] in s.console_send(rid, "uname -m", wait=60)
+    if arch == "riscv":  # this kernel names its functions only, not its log buffer
+        with pytest.raises(ValueError, match="only those of functions"):
+            s.kernel_log(rid)
+    else:
+        s.kernel_log(rid)
+        assert "Linux version" in (s.RUNS / rid / "kernel.log").read_text()
 
 
 @kvm
