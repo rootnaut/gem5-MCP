@@ -10,6 +10,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server as s
 
 
+def test_boot_steps_and_odd_lines():
+    log = "[    0.000000] Linux version 5\n[    0.5] smp: Brought up 1 node\n[    0.7] vio: probe failed with error -2\nGEM5MCP_USERSPACE_READY\n"
+    steps = s.boot_steps(log)
+    assert len(steps) == 3 and "0.5 s" in steps[1] and "user space" in steps[2]
+    assert s.odd_lines(log) == ["[    0.7] vio: probe failed with error -2"]
+    assert "crashed" in s.problems("Segmentation fault", s.PROBLEMS)[0]
+
+
 def test_boot_stage_reports_the_furthest_point():
     assert s.boot_stage("") is None
     log = "Linux version 5.4\nMemory: 100K/200K\nVFS: Mounted root (ext4)\n"
@@ -62,8 +70,9 @@ def test_bad_board_options_are_refused(kw):
 @pytest.mark.parametrize("cache", ["none", "classic", "ruby"])
 @pytest.mark.parametrize("program", ["", "/p"])
 @pytest.mark.parametrize("arch", s.ARCHES)
-def test_generated_boards_are_valid_python(switch_to, cache, program, arch):
-    code = s.board_script(arch, "t", "timing", 2, "1GiB", "3GHz", cache, "32KiB", "32KiB", "256KiB", switch_to,
+@pytest.mark.parametrize("l3", ["", "2MiB"])
+def test_generated_boards_are_valid_python(switch_to, cache, program, arch, l3):
+    code = s.board_script(arch, "t", "timing", 2, "1GiB", "3GHz", cache, "32KiB", "32KiB", "256KiB", l3, switch_to,
                           "/k", "/d", "/dev/hda", ["init='x'"], program, ["a'b"])
     compile(code, "board", "exec")
     assert f"isa=ISA.{s.ARCHES[arch][0]}" in code

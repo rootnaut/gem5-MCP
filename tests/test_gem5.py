@@ -126,6 +126,21 @@ def test_restore_a_booted_linux_on_another_cpu(run):
 
 
 @kvm
+def test_checkpoint_when_the_os_is_up_then_three_cache_levels(run):
+    s.make_disk("test-auto", run="echo PROGRAM $((6*7))", overwrite=True)
+    s.create_board("test-auto", cpu="kvm", disk="disks/test-auto.img", overwrite=True)
+    s.create_board("test-l3", cpu="o3", l3="2MiB", kernel=str(s.KVM_KERNEL), disk="disks/test-auto.img", overwrite=True)
+    fast = run("test-auto", checkpoint=True, until="/ # ", timeout=90)
+    report = s.boot_report(fast)
+    assert "the boot is correct" in report and "checkpoint-os-ready" in report
+    assert "crashed on a bad memory access" in s.console_send(fast, "sh -c 'kill -SEGV $$'")
+    slow = run("test-l3", restore=fast, until="PROGRAM 42", timeout=90)  # the program runs again, from its start
+    assert "PROGRAM 42" in s.console_text(s.RUNS / slow)
+    hits = re.search(r"l3\.overallHits::total \| ([\d.e+]+)", s.stats([slow], "l3.overallHits::total"))
+    assert float(hits[1]) > 0
+
+
+@kvm
 def test_alpine_linux_boots(run):
     s.make_disk("test-alpine", system="alpine", overwrite=True)
     s.create_board("test-alpine", cpu="kvm", disk="disks/test-alpine.img", overwrite=True)

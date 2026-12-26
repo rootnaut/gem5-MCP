@@ -1,7 +1,7 @@
 {
   "name": "gem5-mcp",
   "displayName": "gem5 MCP",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Create gem5 boards, boot an OS on them, and debug the boot from its first instruction, by asking.",
   "author": {
     "name": "rootnaut",

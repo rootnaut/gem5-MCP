@@ -9,6 +9,7 @@ Work from evidence, and change one thing at a time. gem5 gives the same result f
 failure can be replayed exactly and looked at more closely each time.
 
 **Always start with `boot_report(run_id)`.** It says how far the boot got, names known problems and shows each CPU's current function.
+For a boot that worked, it gives a verdict, the time of each step, and kernel messages worth a look.
 
 | What you see | Next step |
 |---|---|

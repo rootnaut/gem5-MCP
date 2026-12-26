@@ -369,7 +369,44 @@ def named_kernel(path):
         return path
 
 
-def board_script(arch, name, cpu, cores, memory, clock, cache, l1i, l1d, l2, switch_to, kernel, disk, root, kernel_args, program, program_args):
+THREE_LEVELS = '''
+class ThreeLevelCacheHierarchy(PrivateL1PrivateL2CacheHierarchy):
+    """Private L1 and L2 caches for each core, and one L3 cache shared by all cores."""
+
+    def __init__(self, l3_size, **sizes):
+        super().__init__(**sizes)
+        self.l3 = L2Cache(size=l3_size, assoc=16, tag_latency=30, data_latency=30, mshrs=32)
+        self.l3bus = L2XBar()
+
+    def incorporate_cache(self, board):
+        board.connect_system_port(self.membus.cpu_side_ports)
+        for _, port in board.get_mem_ports():
+            self.membus.mem_side_ports = port
+        self.l3.cpu_side = self.l3bus.mem_side_ports
+        self.l3.mem_side = self.membus.cpu_side_ports
+        cores = board.get_processor().get_cores()
+        self.l2buses = [L2XBar() for _ in cores]
+        self.l1icaches = [L1ICache(size=self._l1i_size) for _ in cores]
+        self.l1dcaches = [L1DCache(size=self._l1d_size) for _ in cores]
+        self.l2caches = [L2Cache(size=self._l2_size) for _ in cores]
+        for i, cpu in enumerate(cores):
+            cpu.connect_icache(self.l1icaches[i].cpu_side)
+            cpu.connect_dcache(self.l1dcaches[i].cpu_side)
+            self.l1icaches[i].mem_side = self.l2buses[i].cpu_side_ports
+            self.l1dcaches[i].mem_side = self.l2buses[i].cpu_side_ports
+            self._connect_table_walker(i, cpu)
+            self.l2caches[i].cpu_side = self.l2buses[i].mem_side_ports
+            self.l2caches[i].mem_side = self.l3bus.cpu_side_ports
+            if board.get_processor().get_isa() == ISA.X86:
+                cpu.connect_interrupt(self.membus.mem_side_ports, self.membus.cpu_side_ports)
+            else:
+                cpu.connect_interrupt()
+        if board.has_coherent_io():
+            self._setup_io_cache(board)
+'''
+
+
+def board_script(arch, name, cpu, cores, memory, clock, cache, l1i, l1d, l2, l3, switch_to, kernel, disk, root, kernel_args, program, program_args):
     """Return a plain gem5 stdlib config. It has no dependency on this server."""
     isa = ARCHES[arch][0]
     cpu_import, cpu_code = "from gem5.components.processors.simple_processor import SimpleProcessor", (
@@ -391,6 +428,12 @@ processor = SimpleSwitchableProcessor(
         cache_import = ("from gem5.components.cachehierarchies.classic.private_l1_private_l2_cache_hierarchy import "
                         "PrivateL1PrivateL2CacheHierarchy")
         cache_code = f'cache = PrivateL1PrivateL2CacheHierarchy(l1i_size="{l1i}", l1d_size="{l1d}", l2_size="{l2}")'
+        if l3:
+            cache_import = "from m5.objects import L2XBar\n" + cache_import + (
+                "\nfrom gem5.components.cachehierarchies.classic.caches.l1dcache import L1DCache"
+                "\nfrom gem5.components.cachehierarchies.classic.caches.l1icache import L1ICache"
+                "\nfrom gem5.components.cachehierarchies.classic.caches.l2cache import L2Cache")
+            cache_code = THREE_LEVELS + f'\n\ncache = ThreeLevelCacheHierarchy("{l3}", l1i_size="{l1i}", l1d_size="{l1d}", l2_size="{l2}")'
     else:
         cache_import = ("from gem5.components.cachehierarchies.ruby.mesi_two_level_cache_hierarchy import "
                         "MESITwoLevelCacheHierarchy")
@@ -459,6 +502,7 @@ def create_board(
     l1i: str = "32KiB",
     l1d: str = "32KiB",
     l2: str = "256KiB",
+    l3: str = "",
     switch_to: str = "",
     kernel: str = "",
     disk: str = "",
@@ -476,6 +520,7 @@ def create_board(
     cpu: atomic (fast, best for boot debugging), timing, minor, o3 (out-of-order), kvm (x86 only; fastest, no tracing).
     switch_to: boot on cpu, then change to this model when the guest runs `m5 workbegin 0 0`.
     cache: none, classic, or ruby (x86 only; MESI; not with atomic).
+    l3: size of a third cache level shared by all cores, e.g. '2MiB' (cache='classic' only). l1i, l1d and l2 are for each core.
     kernel: an uncompressed vmlinux. Default on x86: Linux 5.4, or 5.15 when cpu is kvm. Missing function names are restored.
     To restore a checkpoint from a kvm board on this one, give kernel='resources/vmlinux-5.15.180' and the same disk.
     root: kernel root device. Default: /dev/hda with the x86 5.4 kernel, /dev/sda with other x86 kernels, /dev/vda on arm and riscv. Partitioned images need e.g. /dev/sda1.
@@ -493,14 +538,16 @@ def create_board(
         raise ValueError("give exactly one of disk (boot an OS) or program (run one binary)")
     if not 1 <= cores <= 64:
         raise ValueError("cores must be 1 to 64")
-    for v in (memory, clock, l1i, l1d, l2):
+    if l3 and cache != "classic":
+        raise ValueError("l3 needs cache='classic'")
+    for v in (memory, clock, l1i, l1d, l2, l3 or "0B"):
         if not re.fullmatch(r"\d+(\.\d+)?[A-Za-z]+", v):
             raise ValueError(f"bad size or frequency {v!r}; use forms like 32KiB, 1GiB, 3GHz")
     default = {"arm": ARM_KERNEL, "riscv": RISCV_KERNEL}.get(arch) or (KVM_KERNEL if cpu == "kvm" else KERNEL)
     kernel_path = inside(kernel or default) if disk else ""
     root = root or ("/dev/vda" if arch != "x86" else "/dev/hda" if kernel_path == KERNEL else "/dev/sda")
     kernel_path = named_kernel(kernel_path) if disk else ""
-    code = board_script(arch, name, cpu, cores, memory, clock, cache, l1i, l1d, l2, switch_to,
+    code = board_script(arch, name, cpu, cores, memory, clock, cache, l1i, l1d, l2, l3, switch_to,
                         str(kernel_path), str(inside(disk)) if disk else "", root,
                         kernel_args or [], str(inside(program)) if program else "", program_args or [])
     return write_board(name, code, overwrite)
@@ -620,6 +667,7 @@ mount -t sysfs sysfs /sys
 [ -e /dev/mem ] || mount -t devtmpfs dev /dev
 [ -e /dev/mem ] || mknod /dev/mem c 1 1
 echo GEM5MCP_USERSPACE_READY
+m5 checkpoint 2>/dev/null  # saved only if the run was started with checkpoint=True
 sh /root/run.sh
 echo GEM5MCP_RUN_DONE status=$?
 """
@@ -734,10 +782,12 @@ def find_checkpoint(run_id, board):
 @tool
 def start_run(board: str, run_id: str = "", wait_for_gdb: bool = False, debug_flags: list[str] | None = None,
               debug_start: int = 0, debug_end: int = 0, isa: str = "", args: list[str] | None = None,
-              restore: str = "", until: str = "", timeout: int = 120) -> str:
+              restore: str = "", until: str = "", timeout: int = 120, checkpoint: bool = False) -> str:
     """Start boards/<board>.py in the background and return its run id.
 
     until: also wait for this console text, like wait_for with `timeout`. '/ # ' is the shell prompt of make_disk images.
+    checkpoint: save the machine by itself once the OS is up, just before the disk's `run` commands (make_disk images). Restoring it
+    on another board then runs those commands there, from their start.
     restore: a run id; continue from its latest checkpoint instead of booting. The board must have the same kernel, disk,
     memory and number of cores, but may have another CPU model and other caches.
     wait_for_gdb: stop before the very first guest instruction; then use gdb().
@@ -764,7 +814,7 @@ def start_run(board: str, run_id: str = "", wait_for_gdb: bool = False, debug_fl
     (d / "meta.json").write_text(json.dumps({"board": board, "isa": isa, "started": time.strftime("%F %T"), "restored": str(ckpt)}))
     code, out = sh(docker_run([*gem5, CODE / "launch.py", d / "board.py", *(args or [])], "-d", "--name", container(run_id),
                               "--ulimit", f"fsize={FILE_LIMIT}", "-e", f"GEM5MCP_RUN={d}",
-                              "-e", f"GEM5MCP_WAIT_GDB={int(wait_for_gdb)}", "-e", f"GEM5MCP_RESTORE={ckpt}", *kvm_opts()))
+                              "-e", f"GEM5MCP_WAIT_GDB={int(wait_for_gdb)}", "-e", f"GEM5MCP_RESTORE={ckpt}", "-e", f"GEM5MCP_CHECKPOINT={int(checkpoint)}", *kvm_opts()))
     if code:
         sh(["docker", "rm", container(run_id)])  # a failed start can leave a dead container behind
         shutil.rmtree(d)
@@ -829,6 +879,7 @@ def console_read(run_id: str, offset: int = -4000, limit: int = 8000) -> str:
 @tool
 def console_send(run_id: str, text: str, wait: float = 20, enter: bool = True) -> str:
     """Type into the guest's serial console and return what it prints. Needs a guest that reached a shell.
+    Also names crashes and kernel errors that appear while the command runs.
 
     wait: give up after this many seconds (max 120); it returns earlier, as soon as the shell prompt is back.
     """
@@ -850,7 +901,10 @@ def console_send(run_id: str, text: str, wait: float = 20, enter: bool = True) -
             time.sleep(0.2)
             if re.search(r"\n[^\n]*[#$] (\x1b\[6n)?$", console_text(d)[before + len(text):]):
                 break  # the shell prompt is back, so the command has finished
-    return console_text(d)[before:] or "(no output yet; the simulated CPU may be slow, use console_read or wait_for)"
+    text = console_text(d)[before:]
+    if found := problems(text, PROBLEMS):  # kernel messages arrive on the same console
+        text += "\n\nproblems found:\n" + "\n".join(found)
+    return text or "(no output yet; the simulated CPU may be slow, use console_read or wait_for)"
 
 
 # ---------------------------------------------------------------- GDB
@@ -1146,6 +1200,7 @@ PROBLEMS = [
     (r"BUG: unable to handle|general protection fault|Oops:|divide error|invalid opcode", "Kernel crash (oops). The RIP and Call Trace lines name the function; set a breakpoint on it with gdb()."),
     (r"soft lockup|hard LOCKUP|rcu.*stall", "A CPU stopped making progress. boot_report shows where each CPU is; compare two reports."),
     (r"Kernel panic", "Kernel panic. The message after 'not syncing' is the reason."),
+    (r"Segmentation fault|segfault at|unhandled signal", "A program in the guest crashed on a bad memory access. Run it alone with compile_guest and create_board(program=...), or debug it with gdb()."),
     (r"Illegal instruction|SIGILL|trap invalid opcode", "A program used an instruction this CPU model lacks. Rebuild it without -march=native or AVX."),
 ]
 GEM5_PROBLEMS = [
@@ -1154,6 +1209,21 @@ GEM5_PROBLEMS = [
     (r"Unrecognized/invalid instruction|unimplemented|Unknown instruction", "gem5 does not implement an instruction the guest used."),
     (r"[Tt]riple fault|Tried to .* unmapped address|page table fault", "The guest touched memory that is not there. Check the memory size and the kernel's load address."),
 ]
+
+
+def boot_steps(console):
+    """Each step the boot reached, with the kernel's time stamp."""
+    out = []
+    for rx, label in STAGES:
+        if m := re.search(rf"^(?:\[ *([\d.]+)\])?.*(?:{rx})", console, re.M):
+            out.append((m.start(), f"  ok {m[1] + ' s' if m[1] else '':>12}  {label}"))
+    return [line for _, line in sorted(out)]
+
+
+def odd_lines(console):
+    """Kernel messages that mention trouble. Many are harmless, so they are shown and not judged."""
+    lines = re.findall(r"^\[ *[\d.]+\] .*\b(?:error|fail(?:ed|ure)?|warning|cannot|unable|timed out|BUG)\b.*$", console, re.M | re.I)
+    return [ln.strip()[:200] for ln in lines]
 
 
 def boot_stage(console):
@@ -1187,9 +1257,9 @@ def outcome(d):
 
 @tool
 def boot_report(run_id: str, sample_cpu: bool = True) -> str:
-    """The first tool to use when a boot fails, hangs or crashes.
+    """Check a boot, and the first tool to use when one fails, hangs or crashes.
 
-    Says how far the boot got, what went wrong, why gem5 stopped, and (for a live run) which function each CPU is in.
+    Says if the boot was correct, how far the boot got, what went wrong, why gem5 stopped, and (for a live run) which function each CPU is in.
     """
     d = run_dir(run_id)
     s = state(run_id)
@@ -1201,8 +1271,16 @@ def boot_report(run_id: str, sample_cpu: bool = True) -> str:
     if not s.get("running"):
         out.append(outcome(d))
     found = problems(text + "\n" + dmesg, PROBLEMS) + problems(gem5_errors(d), GEM5_PROBLEMS)
+    booted = re.search(r"GEM5MCP_USERSPACE_READY|login:|systemd\[1\]|Welcome to", text)
+    if booted and not s.get("restored"):
+        out.append("verdict: " + ("the OS is up, but see the problems below" if found else "the boot is correct: every step to user space was reached and no known problem was found"))
+        out += boot_steps(text + dmesg)
     if found:
         out.append("problems found:\n" + "\n".join(found))
+    if odd := odd_lines(text + "\n" + dmesg):
+        out.append(f"kernel messages worth a look ({len(odd)}, often harmless):\n" + "\n".join("  " + ln for ln in odd[:8]))
+    if saved := checkpoints(d):
+        out.append(f"checkpoint: {saved[-1].name}; continue from it with start_run(restore='{run_id}')")
     w = find_workload(d)
     if w:
         out.append(f"kernel: {w['object_file']}\ncommand line: {w.get('command_line')}")

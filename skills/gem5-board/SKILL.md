@@ -32,8 +32,14 @@ description: Use when creating, connecting, checking or changing a gem5 board or
 A Linux boot on `atomic` or `o3` takes many minutes. Do it once on KVM and continue elsewhere:
 
 1. `create_board(cpu="kvm", disk=D)` and `create_board(cpu="o3", disk=D, kernel="resources/vmlinux-5.15.180")`, without `switch_to`.
-2. `start_run(kvm_board, run_id="boot", until="/ # ")`, then `control_run("boot", "checkpoint")`.
+2. `start_run(kvm_board, run_id="boot", checkpoint=True, until="/ # ")` saves the machine by itself when the OS is up, before the
+   disk's `run` commands, so each restore runs them from their start. `control_run("boot", "checkpoint")` saves it at any later moment.
+   Then `boot_report("boot")`: go on only if its verdict is that the boot is correct.
 3. `start_run(o3_board, restore="boot")`, as often as needed. CPU model and caches may differ; kernel, disk, memory and cores may not.
+
+On ARM and RISC-V the same works with `cpu="atomic"` in place of `kvm`.
+
+For three cache levels add `l3="2MiB"`; `stats([run_id], "l[123].*overall(Hits|Misses|MissRate)::total")` compares the levels.
 
 ## See the pipeline
 

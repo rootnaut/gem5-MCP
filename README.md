@@ -82,7 +82,9 @@ step-by-step help from the `guide` tool.
 
 > Show me what the L1 data cache is connected to.
 
-Choose the CPU model, cores, clock, memory, caches (classic or Ruby), kernel and disk. The server writes a **normal gem5 script**
+> Make a RISC-V board with an `o3` CPU and 3 cache levels: 32 KiB L1, 512 KiB L2 and a shared 2 MiB L3.
+
+Choose the CPU model, cores, clock, memory, caches (two or three levels, classic or Ruby), kernel and disk. The server writes a **normal gem5 script**
 that you can read, edit and use without this project. It then builds the board in gem5 without running it, so unconnected ports
 and bad settings show up in seconds. For anything else, the assistant can write its own gem5 script, and it gets the same check.
 
@@ -125,7 +127,15 @@ flowchart LR
 ```
 
 On an 8-core PC, a restored machine answered its first shell command after 7 to 9 seconds, with its memory, files and shell
-variables intact. The server refuses a board that does not match the checkpoint, instead of letting it fail in strange ways.
+variables intact.
+
+The checkpoint can save itself: the machine is stored when the OS is up, **just before your program starts**. Each board you
+restore it on then runs your program from its beginning.
+
+> Boot Alpine on RISC-V with my program on the disk, and save a checkpoint when the OS is up. Then run my program on an `o3` CPU
+> with 3 cache levels, show me the hit rate of each level, and check the logs for errors.
+
+The server refuses a board that does not match the checkpoint, instead of letting it fail in strange ways.
 
 ## Debug the boot
 
@@ -144,6 +154,9 @@ This is what the project is really for. Each stage of a boot has a tool that can
 | Before the console works | `kernel_log`: reads the kernel's messages from the simulated memory |
 | Later in the boot | `boot_report`: how far it got, what failed, and which function each CPU is in |
 | Anywhere | `trace`: turn gem5's traces on and off while it runs, without a restart |
+
+`boot_report` also confirms a good boot, step by step, and lists kernel messages that mention an error or a failure. When a
+program crashes while you use the machine, `console_send` says so.
 
 A real `boot_report`, shortened, for a board with the wrong root disk:
 

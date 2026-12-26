@@ -121,6 +121,11 @@ def simulate(*args, **kwargs):
     end = ticks if ticks == m5.MaxTick else m5.curTick() + ticks
     while True:
         event = real_simulate(end if end == m5.MaxTick else end - m5.curTick())
+        if event.getCause() == "checkpoint":  # the guest's init asks for one when the OS is up
+            if os.environ.get("GEM5MCP_CHECKPOINT") == "1":
+                m5.checkpoint(f"{RUN}/saving")
+                os.rename(f"{RUN}/saving", f"{RUN}/checkpoint-os-ready-{m5.curTick()}")  # it is complete once it has this name
+            continue
         if event.getHypercallId() != CONTROL_ID:
             print(f"GEM5MCP: exit event '{event.getCause()}' code {event.getCode()} at tick {m5.curTick()}")
             sys.stdout.flush()
