@@ -516,14 +516,14 @@ def create_board(
     """Write a board as a normal gem5 Python script in boards/<name>.py, then check that it connects.
 
     Give either disk (boot Linux) or program (run one static binary, no OS).
-    arch: x86, arm (64-bit) or riscv (64-bit). The disk and program must be made for the same arch.
-    cpu: atomic (fast, best for boot debugging), timing, minor, o3 (out-of-order), kvm (x86 only; fastest, no tracing).
+    arch: x86, arm or riscv, the same as for the disk or program.
+    cpu: atomic (best for boot debugging), timing, minor, o3 (out-of-order), kvm (x86 only; fastest, no tracing).
     switch_to: boot on cpu, then change to this model when the guest runs `m5 workbegin 0 0`.
     cache: none, classic, or ruby (x86 only; MESI; not with atomic).
-    l3: size of a third cache level shared by all cores, e.g. '2MiB' (cache='classic' only). l1i, l1d and l2 are for each core.
-    kernel: an uncompressed vmlinux. Default on x86: Linux 5.4, or 5.15 when cpu is kvm. Missing function names are restored.
+    l3: third cache level shared by all cores, e.g. '2MiB' (classic only).
+    kernel: an uncompressed vmlinux. Default on x86: Linux 5.4, or 5.15 with kvm.
     To restore a checkpoint from a kvm board on this one, give kernel='resources/vmlinux-5.15.180' and the same disk.
-    root: kernel root device. Default: /dev/hda with the x86 5.4 kernel, /dev/sda with other x86 kernels, /dev/vda on arm and riscv. Partitioned images need e.g. /dev/sda1.
+    root: default /dev/hda with the x86 5.4 kernel, /dev/sda with other x86 kernels, /dev/vda on arm and riscv. Partitioned images: e.g. /dev/sda1.
     For custom devices use write_board with your own script.
     """
     for value, allowed, what in ((cpu, CPUS, "cpu"), (switch_to, ("", *CPUS), "switch_to"), (cache, ("none", "classic", "ruby"), "cache")):
@@ -645,8 +645,7 @@ def board_map(name: str, filter: str = "", ports: bool = False) -> str:
 
 @tool
 def compile_guest(name: str, source: str, flags: list[str] | None = None, arch: str = "x86") -> str:
-    """Compile C code to a static program for x86, arm or riscv (all 64-bit)
-    at programs/<name>. flags defaults to ['-O1'].
+    """Compile C code to a static program at programs/<name>, for x86, arm or riscv (all 64-bit). flags defaults to ['-O1'].
 
     source: the C code, or the name of a bundled example: 'examples/spectre_v1.c' or 'examples/xchg_r8.c'.
     """

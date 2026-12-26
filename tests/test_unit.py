@@ -1,4 +1,5 @@
 """Fast tests: no Docker, no gem5."""
+import asyncio
 import struct
 import json
 import sys
@@ -8,6 +9,15 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server as s
+
+
+def test_tools_are_documented_and_fit_other_ai_tools():
+    guide = (s.CODE / "docs/tools.md").read_text()
+    for tool in asyncio.run(s.mcp.list_tools()):
+        section = guide.split(f"#### `{tool.name}(", 1)[1].split("\n###")[0]
+        params = tool.model_dump(by_alias=True)["inputSchema"]["properties"]
+        assert not [p for p in params if p not in section], tool.name
+        assert len(tool.description) <= 1024, tool.name  # some model APIs refuse longer ones
 
 
 def test_boot_steps_and_odd_lines():

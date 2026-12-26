@@ -10,6 +10,13 @@
 /m5out/
 /build.log
 
+# Python, editors and local settings
 __pycache__/
 .pytest_cache/
-.claude/settings.local.json
+.vscode/
+.idea/
+.DS_Store
+*.swp
+.env
+/.claude/*
+!/.claude/skills

@@ -1,17 +1,18 @@
 <div align="center">
 
-# gem5-MCP
+<h1><img src="docs/logo.svg" alt="gem5-MCP" width="640"></h1>
 
 **Create gem5 boards, boot an OS on them, and debug the boot from its very first instruction. Just ask.**
 
-An [MCP](https://modelcontextprotocol.io) server and Claude Code plugin for the [gem5](https://www.gem5.org) computer simulator.
+An [MCP](https://modelcontextprotocol.io) server for the [gem5](https://www.gem5.org) computer simulator.<br>
+Works with **Claude Code**, **OpenAI Codex**, **Kimi Code**, and **DeepSeek** or other models through OpenCode.
 
 [![tests](https://github.com/rootnaut/gem5-MCP/actions/workflows/tests.yml/badge.svg)](https://github.com/rootnaut/gem5-MCP/actions/workflows/tests.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![gem5 v26.0](https://img.shields.io/badge/gem5-v26.0-orange.svg)
 ![python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
 
-[Quick start](#quick-start) · [Create](#create-a-board) · [Boot](#boot-an-os) · [Debug](#debug-the-boot) · [How it works](#how-it-works) · [Tools](#tools) · [Limits](#limits)
+[Quick start](#quick-start) · [Create](#create-a-board) · [Boot](#boot-an-os) · [Debug](#debug-the-boot) · [How it works](#how-it-works) · [Functions and use cases](docs/tools.md) · [AI tools](docs/clients.md) · [Limits](#limits)
 
 <img src="docs/demo.svg" alt="Claude creates a gem5 board, finds out why Linux does not boot, fixes it, and debugs the kernel from its first instruction" width="820">
 
@@ -40,7 +41,7 @@ gem5-MCP gives an AI assistant the tools to do that work, and to **look inside t
 You need **Linux on x86-64**, **Docker**, **Python 3.11+** with `venv`, `git` 2.29+, `curl`, and about 10 GB of disk space.
 [KVM](#do-i-need-kvm) is optional, but makes boots far faster. There is no API key: the server runs on your PC.
 
-**1. Install the plugin.** In a Claude Code session:
+**1. Install it.** In a Claude Code session (for Codex, Kimi, DeepSeek and others, see [their setup](docs/clients.md)):
 
 ```
 /plugin install gem5-mcp --marketplace rootnaut/gem5-MCP
@@ -57,24 +58,6 @@ downloads included. Ask for the status whenever you like.
 **3. Use it.**
 
 > Boot Linux on gem5 and show me the first instructions the kernel runs.
-
-<details>
-<summary><b>Other MCP clients</b></summary>
-
-Any client that can start a stdio MCP server works. Clone this repository and point the client to the start script:
-
-```json
-{
-  "mcpServers": {
-    "gem5": { "command": "/path/to/gem5-MCP/scripts/gem5-mcp" }
-  }
-}
-```
-
-The first start creates a private Python environment, so it takes a little longer. Clients without skills get the same
-step-by-step help from the `guide` tool.
-
-</details>
 
 ## Create a board
 
@@ -213,6 +196,8 @@ There is no AI in the server. The assistant decides what to do, and the server d
 
 ## Tools
 
+**[All functions, their parameters and 10 use cases](docs/tools.md)**
+
 | Purpose | Tools |
 |---|---|
 | Set up | `setup_status` `setup_build` `guide` |
@@ -285,7 +270,7 @@ kernel function names.
 ## License
 
 [MIT](LICENSE). gem5 is a separate project with its own license, and is downloaded during setup. This project is not
-affiliated with the gem5 project or Anthropic.
+affiliated with the gem5 project, Anthropic, OpenAI, Moonshot AI or DeepSeek.
 
 <div align="center">
 
