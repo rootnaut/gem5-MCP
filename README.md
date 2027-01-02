@@ -2,7 +2,7 @@
 
 <h1><img src="docs/logo.svg" alt="gem5-MCP" width="640"></h1>
 
-**Create gem5 boards, boot an OS on them, and debug the boot from its very first instruction. Just ask.**
+**Build, run, measure and debug gem5 machines, from the first instruction to the last statistic. Just ask.**
 
 An [MCP](https://modelcontextprotocol.io) server for the [gem5](https://www.gem5.org) computer simulator.<br>
 Works with **Claude Code**, **OpenAI Codex**, **Kimi Code**, and **DeepSeek** or other models through OpenCode.
@@ -182,7 +182,7 @@ trace for [Konata](https://github.com/shioyadan/Konata), a pipeline viewer that 
 ```mermaid
 flowchart LR
     U["You"] --> A["Claude Code<br/>or another MCP client"]
-    A <-->|MCP| S["gem5-MCP server<br/>24 tools, 3 guides"]
+    A <-->|MCP| S["gem5-MCP server<br/>24 tools, a map of guides"]
     subgraph D["Docker container"]
         G["gem5"] --> L["Simulated PC<br/>Linux or one program"]
         B["GDB"] --> G
@@ -208,14 +208,37 @@ There is no AI in the server. The assistant decides what to do, and the server d
 | Debugging | `boot_report` `kernel_log` `gdb` `trace` `debug_flags_list` `search_log` |
 | Results | `stats` `pipeline` |
 
-The plugin also has skills, which teach the assistant how to work: [boards](skills/gem5-board/SKILL.md) and
-[boot debugging](skills/gem5-boot-debug/SKILL.md), plus one [example experiment](skills/gem5-spectre/SKILL.md) that runs a
-Spectre demo on the `o3` CPU.
+### Skills: a map of gem5
+
+The plugin also has skills, which teach the assistant how to work. [`gem5`](skills/gem5/SKILL.md) is the map: it shows which skill, tools
+and files fit a request. Skills send the assistant to each other, for example from a changed board to debugging and back.
+
+| Skill | For |
+|---|---|
+| [`gem5-board`](skills/gem5-board/SKILL.md) | Making, connecting and changing machines |
+| [`gem5-debug`](skills/gem5-debug/SKILL.md) | Runs, boots and programs that fail or give wrong results |
+| [`gem5-workload`](skills/gem5-workload/SKILL.md) | Programs, disks, kernels and benchmarks |
+| [`gem5-cpu`](skills/gem5-cpu/SKILL.md) | CPU models, the pipeline and branch prediction |
+| [`gem5-memory`](skills/gem5-memory/SKILL.md) | Caches, DRAM, coherence and the network inside the chip |
+| [`gem5-experiment`](skills/gem5-experiment/SKILL.md) | Comparing designs and running long programs |
+| [`gem5-extend`](skills/gem5-extend/SKILL.md) | Plugins: your own gem5 parts, and other simulators |
+| [`gem5-power`](skills/gem5-power/SKILL.md) | Power and energy |
+| [`gem5-gpu`](skills/gem5-gpu/SKILL.md) | AMD GPU models |
+
+What has not been tried on real gem5 is marked "not tested" in the skill itself.
+
+AI tools without skills get the same text from the `guide` tool.
 
 ## Your files
 
-Everything you make is in `~/gem5-mcp`: boards, disks, programs and runs. Updating or removing the plugin does not touch it.
+Everything you make is in `~/gem5-mcp`: boards, disks, programs, plugins and runs. Updating or removing the plugin does not touch it.
 Set `GEM5MCP_HOME` to use another folder. Boards are normal gem5 scripts, so you can use them without this project.
+
+**Your own gem5 parts.** Put a folder with gem5 code in `~/gem5-mcp/plugins` and ask to build gem5 again. It is compiled in, and gem5's own
+source stays as it is.
+
+**VS Code and VSCodium.** Open `~/gem5-mcp` as a folder. Terminal > Run Task has "Check this board" and "Run this board" for the open file, and
+the assistant sees those runs too. [More about the editor](skills/gem5/references/editor.md).
 
 ## Limits
 

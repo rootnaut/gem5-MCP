@@ -26,7 +26,7 @@ SKILLS = sorted((s.CODE / "skills").glob("*/SKILL.md"))
 
 
 def test_guide_serves_every_skill_and_topic_file():
-    assert set(s.guides()) >= {"gem5", "board", "debug", "debug/boot"}
+    assert set(s.guides()) >= {"gem5", "board", "debug", "debug/boot", "extend", "extend/external", "memory/ruby"}
     assert s.guide() == s.guide("gem5") == (s.CODE / "skills/gem5/SKILL.md").read_text()
     with pytest.raises(ValueError, match="debug/boot"):
         s.guide("../../README")
@@ -44,6 +44,7 @@ def test_skills_point_only_to_things_that_exist(path):
         assert set(re.findall(r"`([a-z_]+)\(", t)) <= tools, f
         assert set(re.findall(r"`(gem5-[a-z]+)`", t)) <= names, f
         assert all((f.parent / link).exists() for link in re.findall(r"\]\((?!http)([^)#]+)", t)), f
+    assert "\\|" not in text, "an escaped | in a pattern finds nothing when it is copied"
     if name != "gem5":
         assert f"`{name}`" in (s.CODE / "skills/gem5/SKILL.md").read_text()
         assert "\n## Next\n" in text
@@ -94,6 +95,12 @@ def test_boot_steps_and_odd_lines():
     assert len(steps) == 3 and "0.5 s" in steps[1] and "user space" in steps[2]
     assert s.odd_lines(log) == ["[    0.7] vio: probe failed with error -2"]
     assert "crashed" in s.problems("Segmentation fault", s.PROBLEMS)[0]
+
+
+def test_typing_waits_for_the_first_shell_prompt():
+    assert s.shell_is_starting("x\nGEM5MCP_RUN_DONE status=0\n")
+    assert not s.shell_is_starting("x\nGEM5MCP_RUN_DONE status=0\n/ # \x1b[6n")
+    assert not s.shell_is_starting("") and not s.shell_is_starting("login: ")
 
 
 def test_boot_stage_reports_the_furthest_point():

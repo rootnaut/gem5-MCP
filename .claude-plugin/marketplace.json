@@ -6,7 +6,7 @@
     {
       "name": "gem5-mcp",
       "source": "./",
-      "description": "Create gem5 boards, boot an OS on them, and debug the boot from its first instruction."
+      "description": "Build, run, measure and debug gem5 simulated machines."
     }
   ]
 }

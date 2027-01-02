@@ -41,17 +41,13 @@ On ARM and RISC-V the same works with `cpu="atomic"` in place of `kvm`.
 
 For three cache levels add `l3="2MiB"`; `stats([run_id], "l[123].*overall(Hits|Misses|MissRate)::total")` compares the levels.
 
-## See the pipeline
-
-On an `o3` board: `start_run(debug_flags=["O3PipeView"])` for a short program, or `trace(run_id, ["O3PipeView"], seconds=0.2)` on a live
-run. Then `pipeline(run_id, pattern=...)`. It also saves `konata.log`, which the user can open in the Konata viewer.
-`retire:0` in the trace means the instruction was squashed: it ran only speculatively, and the program never saw its result.
-
 ## Anything create_board cannot express
 
 Generated boards are normal gem5 scripts. Read `boards/<name>.py`, change it, and save it with `write_board`. Extra devices, other
 branch predictors and other caches all go this way. Devices are in gem5's `src/dev`: disk controllers in `storage`, PCI in `pci`, Ethernet
 cards, links and switches in `net`.
+
+In gem5 v26 a processor made by hand needs its own clock: `SimpleProcessor(..., clk_freq="3GHz")`. Older scripts do not have it.
 
 Connection rules when wiring by hand: a CPU-side port connects to a memory-side port. Buses take many connections, other ports take one.
 Every CPU needs its interrupt controller, and devices need both an address range and a path from the CPU (bridge or I/O bus).
@@ -64,5 +60,6 @@ Every CPU needs its interrupt controller, and devices need both an address range
 
 ## Next
 
+- `gem5-workload` for what runs on it.
+- `gem5-cpu`, `gem5-memory`, `gem5-gpu` or `gem5-power` to change one part in depth.
 - `gem5-debug` when a run fails or its numbers look wrong.
-- `gem5` to find the skill for what the machine is for.

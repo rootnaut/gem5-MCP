@@ -30,7 +30,7 @@ Two things matter in every client:
 
 - **Time limits.** Waiting for a boot can take minutes, and `wait_for` can wait up to 10. Allow 660 seconds for each tool call.
 - **Skills.** The step-by-step skills are part of the Claude Code plugin. Elsewhere, the `guide` tool gives the same text: say
-  "read the gem5 guide first".
+  "read the gem5 guide first". It returns a map, which names the guide for each kind of work.
 
 ## Claude Code
 

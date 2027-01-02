@@ -914,6 +914,11 @@ def console_read(run_id: str, offset: int = -4000, limit: int = 8000) -> str:
     return f"[characters {start}-{start + len(part)} of {len(text)}]\n{part}"
 
 
+def shell_is_starting(text):
+    """True between the end of a disk's `run` commands and the first prompt. That prompt must not pass for a command's end."""
+    return text.rstrip().rsplit("\n", 1)[-1].startswith("GEM5MCP_RUN_DONE")
+
+
 @tool
 def console_send(run_id: str, text: str, wait: float = 20, enter: bool = True) -> str:
     """Type into the guest's serial console and return what it prints. Needs a guest that reached a shell.
@@ -928,6 +933,8 @@ def console_send(run_id: str, text: str, wait: float = 20, enter: bool = True) -
     while not (d / "console.sock").exists():  # gem5 is still starting
         if time.time() > end or not state(run_id).get("running"):
             raise ValueError("gem5 never opened its console\n" + outcome(d))
+        time.sleep(0.2)
+    while shell_is_starting(console_text(d)) and time.time() < end and state(run_id).get("running"):
         time.sleep(0.2)
     before = len(console_text(d))
     with socket.socket(socket.AF_UNIX) as s:

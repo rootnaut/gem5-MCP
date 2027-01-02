@@ -1,8 +1,8 @@
 {
   "name": "gem5-mcp",
   "displayName": "gem5 MCP",
-  "version": "0.3.1",
-  "description": "Create gem5 boards, boot an OS on them, and debug the boot from its first instruction, by asking.",
+  "version": "0.4.0",
+  "description": "Build, run, measure and debug gem5 simulated machines, by asking.",
   "author": {
     "name": "rootnaut",
     "url": "https://github.com/rootnaut"
@@ -15,6 +15,7 @@
     "mcp",
     "computer-architecture",
     "simulator",
+    "simulation",
     "linux-kernel",
     "boot",
     "debugging",

@@ -44,14 +44,14 @@ it with no OS on `atomic` and on the real CPU. If the answers differ, it is gem5
 ## 4. Strange numbers
 
 - Did the change reach the machine? `search_log(run_id, pattern=..., file="config")` shows the settings that were really used.
-- Do the statistics cover only the part you want? A boot before the program hides it. `control_run(run_id, "reset_stats")` just before it.
+- Do the statistics cover only the part you want? A boot before the program, or work after it, hides it. How to mark the part: `gem5-workload`.
 - On `kvm` and `atomic`, times and cycles say nothing about the design. Measure on `timing`, `minor` or `o3`.
 
 ## After the cause is known
 
 Say what failed, the evidence, and the one setting or line to change. Then:
 
-1. Make the change where it belongs: `gem5-board` for anything in the machine, the program, or gem5's source.
+1. Make the change where it belongs: `gem5-board` for the machine, `gem5-workload` for the program or disk, `gem5-extend` for gem5's own code.
 2. Run **the same case** again. It is fixed when the old failure is gone, not when something else works.
 3. Go back to the skill that sent you here.
 
