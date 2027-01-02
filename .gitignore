@@ -11,6 +11,7 @@
 /runs/
 /m5out/
 /build.log
+/build.lock
 
 # Python, editors and local settings
 __pycache__/

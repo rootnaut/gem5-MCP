@@ -69,6 +69,39 @@ def test_a_failed_build_is_reported():
     assert "error: no such thing" in s.build_result("scons\nerror: no such thing\n")
 
 
+def test_one_build_at_a_time_and_one_bad_plugin_name_hides_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(s, "ROOT", tmp_path)
+    assert not s.building()
+    with s.build_lock():
+        assert s.building()
+        assert "already running" in s.setup_build()
+    assert not s.building()
+    (tmp_path / "plugins/my plugin").mkdir(parents=True)
+    assert "my plugin" in s.setup_status() and "docker daemon" in s.setup_status()
+
+
+def test_the_editor_runs_only_files_in_boards(tmp_path, monkeypatch):
+    monkeypatch.setattr(s, "ROOT", tmp_path)
+    assert s.board_name(str(tmp_path / "boards/x.py")) == s.board_name("x") == "x"
+    with pytest.raises(ValueError, match="boards"):
+        s.board_name(str(tmp_path / "programs/x.c"))
+
+
+def test_the_exit_code_is_saved_before_the_container_goes(tmp_path, monkeypatch):
+    monkeypatch.setattr(s, "RUNS", tmp_path)
+    (tmp_path / "r").mkdir()
+    (tmp_path / "r/meta.json").write_text("{}")
+    seen = []
+
+    def docker(cmd, **kw):
+        if cmd[1] == "rm":
+            seen.append(json.loads((tmp_path / "r/meta.json").read_text())["exit_code"])
+        return 0, "false 3 false" if cmd[1] == "inspect" else ""
+
+    monkeypatch.setattr(s, "sh", docker)
+    assert s.state("r")["exit_code"] == 3 and seen == [3]
+
+
 def test_editor_files_never_replace_the_users_own(tmp_path, monkeypatch):
     monkeypatch.setattr(s, "ROOT", tmp_path)
     s.write_editor_files()
@@ -225,6 +258,16 @@ def test_the_isa_comes_from_the_board_script(tmp_path):
     assert s.script_isa(f, "ALL") == "ALL"
     f.write_text("old style script")
     assert s.script_isa(f) == "X86"
+
+
+def test_the_build_can_be_named_without_hiding_the_guest(tmp_path):
+    f = tmp_path / "b.py"
+    f.write_text("# ISA.ALL: the gem5 build to use\nisa=ISA.X86")
+    assert s.script_isa(f) == "ALL" and s.is_x86(f)
+    f.write_text("# ISA.ALL: the gem5 build to use\nisa=ISA.ARM")
+    assert not s.is_x86(f)
+    f.write_text("old style script")
+    assert s.is_x86(f)
 
 
 def test_pipeline_marks_squashed_instructions():

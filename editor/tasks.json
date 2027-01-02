@@ -5,7 +5,7 @@
       "label": "Check this board",
       "type": "process",
       "command": "${workspaceFolder}/.server/scripts/gem5-mcp",
-      "args": ["check", "${fileBasenameNoExtension}"],
+      "args": ["check", "${file}"],
       "options": { "env": { "GEM5MCP_HOME": "${workspaceFolder}" } },
       "problemMatcher": []
     },
@@ -13,7 +13,7 @@
       "label": "Run this board",
       "type": "process",
       "command": "${workspaceFolder}/.server/scripts/gem5-mcp",
-      "args": ["run", "${fileBasenameNoExtension}"],
+      "args": ["run", "${file}"],
       "options": { "env": { "GEM5MCP_HOME": "${workspaceFolder}" } },
       "problemMatcher": []
     }

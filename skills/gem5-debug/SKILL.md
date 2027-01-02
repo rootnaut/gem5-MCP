@@ -30,7 +30,8 @@ failure can be replayed exactly and looked at more closely each time.
 
 Run it in this order. The first step that fails shows where the fault is.
 
-1. On the real CPU, if it is an x86 program. It fails there too: the program is wrong.
+1. On the real CPU, if it is an x86 program. It fails there too: the program is wrong. (A program with
+   `m5_` calls always stops there with an illegal instruction: leave them out for this test.)
 2. With no OS on `atomic`: `create_board(program=...)`. It fails only here: an instruction or system call that gem5 does wrong or does not
    have. Look for `unimplemented` or `ignoring syscall` in `stderr`.
 3. On `timing`, then `o3`. It fails only here: timing, memory order or speculation.

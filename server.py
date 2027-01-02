@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """MCP server for building, booting and debugging gem5 machines."""
+import fcntl
 import functools
 import itertools
 import json
@@ -144,6 +145,11 @@ def script_isa(path, isa=""):
     return isa or (m[1].upper() if m else "X86")
 
 
+def is_x86(path):
+    """Whether the guest is x86. script_isa may name the ALL build instead."""
+    return not {"ARM", "RISCV"} & set(re.findall(r"\bISA\.(\w+)", read(path)))
+
+
 def run_dir(run_id):
     d = RUNS / safe_name(run_id)
     if not (d / "meta.json").exists():
@@ -175,9 +181,13 @@ def state(run_id):
         _, log = sh(["docker", "logs", container(run_id)])
         if log:
             (d / "docker.log").write_text(log)
-        sh(["docker", "rm", container(run_id)])
     meta["running"] = False
-    (d / "meta.json").write_text(json.dumps(meta, indent=1))
+    # Another process may watch the same run: save the exit code whole, and before the container that holds it goes.
+    part = d / f"meta.{os.getpid()}.part"
+    part.write_text(json.dumps(meta, indent=1))
+    part.replace(d / "meta.json")
+    if not code:
+        sh(["docker", "rm", container(run_id)])
     return meta
 
 
@@ -269,6 +279,25 @@ def plugins():
     return folders
 
 
+def build_lock():
+    """Held by the build script until it ends, so that it also covers the downloads. BlockingIOError if a build runs."""
+    f = open(ROOT / "build.lock", "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.close()
+        raise
+    return f
+
+
+def building():
+    try:
+        build_lock().close()
+        return False
+    except BlockingIOError:
+        return True
+
+
 def build_result(log):
     """Empty after a good build, otherwise the end of the build log."""
     return "" if log.strip().endswith("BUILD FINISHED") else log[-1500:].strip()
@@ -295,8 +324,11 @@ def setup_status() -> str:
     item((GEM5 / "SConstruct").exists(), "gem5 source", "setup_build")
     built = sorted(p.parent.name for p in GEM5.glob("build/*/gem5.opt"))
     item(bool(built), f"gem5 binary {built}", "setup_build")
-    if names := [p.name for p in plugins()]:
-        lines.append(f"plugins in the next build: {names}")
+    try:
+        if names := [p.name for p in plugins()]:
+            lines.append(f"plugins in the next build: {names}")
+    except ValueError as e:
+        lines.append(f"[WRONG] {e}")
     for arch, (isa, _, _, _, files, _) in ARCHES.items():
         needed = [m5_tool(arch), alpine(arch), *(f[0] for f in files)]
         if {isa, "ALL"} & set(built) or arch == "x86":
@@ -306,8 +338,7 @@ def setup_status() -> str:
             lines.append(f"[not set up] {arch} (optional) -> setup_build(isa='{isa}'), or isa='ALL' for every architecture")
     kvm = os.access("/dev/kvm", os.R_OK | os.W_OK)
     item(kvm, "KVM (optional, only for cpu='kvm')", "give your user access to /dev/kvm")
-    code, out = sh(["docker", "ps", "-q", "-f", "name=^gem5mcp-setup$"])
-    if out:
+    if building():
         lines.append("BUILD IN PROGRESS, last output: " + read(ROOT / "build.log")[-300:].strip())
     elif failed := build_result(read(ROOT / "build.log")):
         lines.append("LAST BUILD FAILED" + (", so the older gem5 is still in use" if built else "") + ". Its last output:\n" + failed)
@@ -323,7 +354,9 @@ def setup_build(isa: str = "X86", jobs: int = 0) -> str:
     """
     if not re.fullmatch(r"[A-Za-z0-9_]+", isa):
         raise ValueError("bad isa name")
-    if sh(["docker", "ps", "-q", "-f", "name=^gem5mcp-setup$"])[1]:
+    try:
+        lock = build_lock()
+    except BlockingIOError:
         return "a build is already running; see setup_status"
     if not jobs:
         # A gem5 compile job can need about 2 GB, so memory limits the job count too.
@@ -366,7 +399,9 @@ done
 {downloads}{build}
 echo BUILD FINISHED"""
     with open(ROOT / "build.log", "w") as log:
-        subprocess.Popen(["bash", "-c", script], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        subprocess.Popen(["bash", "-c", script], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+                         pass_fds=[lock.fileno()])
+    lock.close()  # the script has its own copy and holds the lock until it ends
     with_plugins = f" and plugins {[p.name for p in extra]}" if extra else ""
     return f"building {isa}{with_plugins} with {jobs} jobs in the background; check setup_status"
 
@@ -970,7 +1005,7 @@ class Gdb:
         self.running = False
         self.count = 0
         threading.Thread(target=self._pump, daemon=True).start()
-        for c in ("set pagination off", "set confirm off", "set width 0", "set remotetimeout 60", "set architecture i386:x86-64" if kernel and script_isa(RUNS / run_id / "board.py") == "X86" else "show version"):
+        for c in ("set pagination off", "set confirm off", "set width 0", "set remotetimeout 60", "set architecture i386:x86-64" if kernel and is_x86(RUNS / run_id / "board.py") else "show version"):
             self.command(c)
 
     def _pump(self):
@@ -1133,7 +1168,7 @@ def where(run_id):
         if g.running:
             return "the guest is running under GDB; interrupt it first"
         rows = []
-        x86 = script_isa(run_dir(run_id) / "board.py") == "X86"
+        x86 = is_x86(run_dir(run_id) / "board.py")
         for t in re.findall(r"^\*?\s+(\d+)\s+", g.command("info threads"), re.M) or ["1"]:
             g.command(f"thread {t}")
             m = re.search(r"= 0x([0-9a-f]+)", g.command("p/x (long)$pc"))
@@ -1507,19 +1542,28 @@ def control_run(run_id: str, action: str) -> str:
     return f"done at tick {r['tick']}" + (f", saved {path}" if action == "checkpoint" else "")
 
 
+def board_name(text):
+    """A board's name, from the name itself or from the path of a file in boards/."""
+    path = Path(text)
+    if path.is_absolute() and path.parent.resolve() != (ROOT / "boards").resolve():
+        raise ValueError(f"{text} is not in {ROOT / 'boards'}")
+    return path.stem if path.is_absolute() else text
+
+
 def main(argv):
     """`check <board>` and `run <board>` for a terminal or an editor. They share everything with the tools above."""
     try:
         match argv:
             case ["check", board]:
-                text = check_board(board)
+                text = check_board(board_name(board))
                 print(text)
                 return int(text.startswith("FAILED"))
             case ["run", board]:
-                started = start_run(board)
+                started = start_run(board_name(board))
                 print(started, flush=True)
-                follow(re.search(r"run_id=(\S+)", started)[1])
-                return 0
+                run_id = re.search(r"run_id=(\S+)", started)[1]
+                follow(run_id)
+                return int(state(run_id).get("exit_code", 0) != 0)
         raise ValueError("use: check <board> or run <board>")
     except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as e:
         print(f"gem5-mcp: {e}", file=sys.stderr)

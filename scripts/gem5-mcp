@@ -19,5 +19,5 @@ if ! "$venv/bin/python" -c 'import mcp.server.mcpserver' 2>/dev/null; then
     fi
     exec 9>&-
 fi
-ln -sfn "$code" "$GEM5MCP_HOME/.server" # a fixed path for the editor: a plugin update moves the code
+ln -sfn "$code" "$GEM5MCP_HOME/.server" || true # a fixed path for the editor: a plugin update moves the code
 exec "$venv/bin/python" "$code/server.py" "$@"

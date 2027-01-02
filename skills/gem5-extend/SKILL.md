@@ -75,7 +75,8 @@ void HelloPlugin::startup() { schedule(event, curTick() + 1000); }
 
 void HelloPlugin::sayHello()
 {
-    DPRINTF(HelloPlugin, "hello, %u left\n", --left);
+    --left;  // not inside DPRINTF: its arguments are skipped when the flag is off
+    DPRINTF(HelloPlugin, "hello, %u left\n", left);
     if (left)
         schedule(event, curTick() + 1000);
 }

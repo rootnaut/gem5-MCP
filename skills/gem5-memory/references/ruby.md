@@ -10,7 +10,8 @@ Ruby describes caches as state machines that send each other messages. The proto
 | `X86` | `MESI_Two_Level` only |
 | `ALL` | All of them, including `CHI`, `MESI_Three_Level`, `MOESI_hammer`, `GPU_VIPER` and `Garnet_standalone` |
 
-A board that asks for a protocol that is not in the build stops with an error. Give `isa="ALL"` to `write_board`, `check_board` and `start_run` to use the `ALL` build.
+A board that asks for a protocol that is not in the build stops with an error. A board's first `ISA.` word
+chooses the build, so start the script with the line `# ISA.ALL: the gem5 build to use`.
 
 ## Ready hierarchies
 
@@ -25,9 +26,10 @@ From `gem5.components.cachehierarchies`:
 ## The network
 
 - The default is a simple network: right for most studies. Garnet models routers and links in detail.
-- To study a network alone, gem5 has `configs/example/garnet_synth_traffic.py`, which sends made-up traffic. Save this as a board with `write_board`, `isa="ALL"`:
+- To study a network alone, gem5 has `configs/example/garnet_synth_traffic.py`, which sends made-up traffic. Save this as a board with `write_board`:
 
 ```python
+# ISA.ALL: the gem5 build to use
 import runpy, sys
 import m5.objects
 G = "/home/you/gem5-mcp/gem5"

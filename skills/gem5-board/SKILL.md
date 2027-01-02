@@ -52,6 +52,13 @@ In gem5 v26 a processor made by hand needs its own clock: `SimpleProcessor(..., 
 Connection rules when wiring by hand: a CPU-side port connects to a memory-side port. Buses take many connections, other ports take one.
 Every CPU needs its interrupt controller, and devices need both an address range and a path from the CPU (bridge or I/O bus).
 
+## Connect two machines (not tested)
+
+Put both systems in one script and join their network cards with an `EtherLink`. The nearest examples in gem5's source are `makeDualRoot` in
+`configs/common/FSConfig.py` and `configs/deprecated/example/fs.py --dual`; both are old style, without the standard library. Kernel and disk need a
+driver for the card. gem5's distributed mode (`configs/dist`) does not work with `start_run`, because each run is in its own container. `gdb` and
+`boot_report` see only one of the two machines. Tell the user this is unexplored before you start.
+
 ## Check that it works
 
 1. `check_board` says OK and has no WARNING.

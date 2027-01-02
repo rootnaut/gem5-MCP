@@ -5,7 +5,7 @@ description: Use when simulating a GPU in gem5. AMD Vega and MI-series models, R
 
 # GPU models
 
-gem5 models AMD GPUs (GCN3/Vega instructions, and the MI200 and MI300 families). Code: `src/gpu-compute`, `src/arch/amdgpu`, `src/dev/amdgpu`.
+gem5 models AMD GPUs (Vega instructions, and the MI200 and MI300 families). Code: `src/gpu-compute`, `src/arch/amdgpu`, `src/dev/amdgpu`.
 NVIDIA GPUs are not in gem5.
 
 **What was tested here:** only the GPU's memory system, with gem5's random tester. Running a real GPU program has not been tested. Say so to the user.
@@ -14,11 +14,15 @@ NVIDIA GPUs are not in gem5.
 
 The `ALL` build has the GPU model. `VEGA_X86` is a smaller build with only x86 and the GPU: `setup_build(isa="VEGA_X86")`. The `X86` build has no GPU.
 
+A board's first `ISA.` word chooses the build, so start the script with `# ISA.ALL: the gem5 build to use` (or `# ISA.VEGA_X86`). Then every tool and the
+editor use the same one.
+
 ## Test the GPU's memory system
 
-No GPU software is needed. Save this with `write_board`, `isa="ALL"`:
+No GPU software is needed. Save this with `write_board`:
 
 ```python
+# ISA.ALL: the gem5 build to use
 import runpy, sys
 G = "/home/you/gem5-mcp/gem5"
 sys.argv = ["gputest", "--test-length=10", "--num-dmas=0", "--protocol=GPU_VIPER"]
