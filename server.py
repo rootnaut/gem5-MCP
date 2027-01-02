@@ -244,6 +244,8 @@ def control(run_id, action, timeout=20, **kw):
         raise ValueError(f"run '{run_id}' is not running")
     if run_id in gdbs:
         raise ValueError("GDB has the simulation; detach first with gdb(run_id, 'detach')")
+    if gem5_is_stopped(run_id):
+        raise ValueError("gem5 itself is stopped in GDB; first gdb(run_id, ['detach'], target='gem5')")
     with control_lock:
         seq = time.time_ns()
         tmp = d / "control.tmp"
@@ -912,6 +914,7 @@ def stop_run(run_id: str) -> str:
     """Stop a simulation cleanly so it writes its statistics. The run's files are kept."""
     run_dir(run_id)
     close_gdb(run_id)
+    leave_gdb(run_id, gem5_gdbs)  # a stopped gem5 could not write its statistics
     if state(run_id).get("running"):
         sh(["docker", "stop", "-s", "INT", "-t", "20", container(run_id)], timeout=60)
     return f"stopped, exit {state(run_id).get('exit_code')}"
@@ -984,6 +987,8 @@ def console_send(run_id: str, text: str, wait: float = 20, enter: bool = True) -
     text = console_text(d)[before:]
     if found := problems(text, PROBLEMS):  # kernel messages arrive on the same console
         text += "\n\nproblems found:\n" + "\n".join(found)
+    if not text and gem5_is_stopped(run_id):
+        return "gem5 itself has stopped at a breakpoint, so the guest stands still: look with gdb(target='gem5', commands=['bt 8']), then ['continue'] or ['detach']"
     return text or "(no output yet; the simulated CPU may be slow, use console_read or wait_for)"
 
 
@@ -993,11 +998,11 @@ def console_send(run_id: str, text: str, wait: float = 20, enter: bool = True) -
 class Gdb:
     """One GDB process, kept open between calls so breakpoints survive."""
 
-    def __init__(self, run_id, kernel):
+    def __init__(self, run_id, kernel, program="gdb-multiarch"):
         self.run_id = run_id
-        self.pid_file = RUNS / run_id / "gdb.pid"
+        self.pid_file = RUNS / run_id / f"{program}.pid"
         self.proc = subprocess.Popen(
-            ["docker", "exec", "-i", container(run_id), "sh", "-c", 'echo $$ > "$0"; exec gdb-multiarch -q -nx --interpreter=mi2 "$@"',
+            ["docker", "exec", "-i", container(run_id), "sh", "-c", f'echo $$ > "$0"; exec {program} -q -nx --interpreter=mi2 "$@"',
              str(self.pid_file), *([kernel] if kernel else [])],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         self.lines = queue.Queue()
@@ -1005,7 +1010,7 @@ class Gdb:
         self.running = False
         self.count = 0
         threading.Thread(target=self._pump, daemon=True).start()
-        for c in ("set pagination off", "set confirm off", "set width 0", "set remotetimeout 60", "set architecture i386:x86-64" if kernel and is_x86(RUNS / run_id / "board.py") else "show version"):
+        for c in ("set pagination off", "set confirm off", "set width 0", "set remotetimeout 60", "set architecture i386:x86-64" if kernel and program == "gdb-multiarch" and is_x86(RUNS / run_id / "board.py") else "show version"):
             self.command(c)
 
     def _pump(self):
@@ -1046,12 +1051,16 @@ class Gdb:
                     out.append("error: " + (m[1].replace('\\"', '"').replace("\\n", "\n") if m else result) + "\n")
         return "".join(out)
 
+    def catch_up(self):
+        """Take in the events that arrived since the last call, such as a breakpoint."""
+        while not self.lines.empty():
+            line = self.lines.get_nowait()
+            if line and line.startswith("*stopped"):
+                self.running = False
+
     def command(self, text, timeout=30):
         with self.lock:
-            while not self.lines.empty():  # events that arrived since the last call
-                line = self.lines.get_nowait()
-                if line and line.startswith("*stopped"):
-                    self.running = False
+            self.catch_up()
             if text == "interrupt":
                 if not self.running:
                     return "already stopped"
@@ -1075,11 +1084,41 @@ class Gdb:
 
 
 gdbs: dict[str, Gdb] = {}
+gem5_gdbs: dict[str, Gdb] = {}  # sessions on the gem5 program itself
 
 
-def close_gdb(run_id):
-    if g := gdbs.pop(run_id, None):
+def close_gdb(run_id, sessions=gdbs):
+    if g := sessions.pop(run_id, None):
         g.close()
+
+
+def gem5_is_stopped(run_id):
+    g = gem5_gdbs.get(run_id)
+    if not g or g.proc.poll() is not None:
+        return False
+    with g.lock:
+        g.catch_up()
+    return not g.running
+
+
+def open_gem5_gdb(run_id):
+    """GDB on the gem5 program. launch.py allows the attach."""
+    if run_id in gem5_gdbs and gem5_gdbs[run_id].proc.poll() is None:
+        return gem5_gdbs[run_id]
+    d = run_dir(run_id)
+    if not state(run_id).get("running"):
+        raise ValueError("the run has ended; GDB needs a live gem5. If gem5 crashed, its own backtrace is in search_log(file='stderr', tail=60)")
+    isa = json.loads((d / "meta.json").read_text())["isa"]
+    g = Gdb(run_id, str(gem5_binary(isa)), "gdb")
+    # gem5 uses these signals all the time: for control_run, KVM and its consoles.
+    g.command("handle SIGCONT SIGALRM SIGIO SIGUSR1 SIGRTMIN nostop noprint pass")
+    out = g.command("attach 1", timeout=180)  # reading gem5's symbols takes a while
+    if "error:" in out:
+        g.close()
+        raise RuntimeError(out)
+    g.command("show version", timeout=180)  # "attach" answers before GDB has read every symbol
+    gem5_gdbs[run_id] = g
+    return g
 
 
 def on_kvm(d):
@@ -1088,6 +1127,8 @@ def on_kvm(d):
 
 
 def open_gdb(run_id):
+    if gem5_is_stopped(run_id):
+        raise ValueError("gem5 itself is stopped in GDB, so the guest cannot answer; first gdb(target='gem5', commands=['continue']) or ['detach']")
     if run_id in gdbs and gdbs[run_id].proc.poll() is None:
         return gdbs[run_id]
     d = run_dir(run_id)
@@ -1114,24 +1155,29 @@ def open_gdb(run_id):
     return g
 
 
-def leave_gdb(run_id):
-    if g := gdbs.get(run_id):
+def leave_gdb(run_id, sessions=gdbs):
+    if g := sessions.get(run_id):
         if g.running:
             g.command("interrupt")
         g.command("delete")
         g.command("detach")
-        close_gdb(run_id)
+        close_gdb(run_id, sessions)
 
 
 @tool
-def gdb(run_id: str, commands: list[str], timeout: int = 60) -> str:
+def gdb(run_id: str, commands: list[str], timeout: int = 60, target: str = "guest") -> str:
     """Run GDB commands on the simulated CPU. The session, breakpoints included, stays open between calls.
 
     Attaching pauses the guest. Examples: ['info registers'], ['hbreak start_kernel', 'continue', 'bt'],
     ['x/8i $rip']. Send ['interrupt'] if a continue timed out, and ['detach'] to let the guest run on.
     In a kernel, a breakpoint on a function name stops at its very first instruction.
     Before an x86 kernel turns on its own page tables it runs at physical addresses: symbol address - 0xffffffff80000000.
+    target: 'guest' is the simulated machine; 'gem5' is the gem5 program itself, with its C++ source lines (see guide 'debug/gem5').
     """
+    if target not in ("guest", "gem5"):
+        raise ValueError("target is 'guest' or 'gem5'")
+    if target == "gem5":
+        return gem5_gdb(run_id, commands, timeout)
     g = open_gdb(run_id)
     out = []
     if on_kvm(run_dir(run_id)) and any(re.match(r"\s*(t?h?b(r|re|rea|reak)?|thbreak|r?watch|awatch|until|advance|si|stepi|ni|nexti)\b", c) for c in commands):
@@ -1155,6 +1201,188 @@ def gdb(run_id: str, commands: list[str], timeout: int = 60) -> str:
             out.append(f"(gdb) {c}\n{e}\n{outcome(run_dir(run_id))}")
             break
     return clip("\n".join(out))
+
+
+def gem5_gdb(run_id, commands, timeout):
+    g, out = open_gem5_gdb(run_id), []
+    for c in commands:
+        if c.strip() in ("detach", "quit"):
+            leave_gdb(run_id, gem5_gdbs)
+            out.append(f"(gdb) {c}\ndetached, gem5 is running")
+            break
+        if re.match(r"\s*(k|kill|r|run|start)\b", c):
+            raise ValueError("that would end the simulation; use stop_run and start_run")
+        try:
+            out.append(f"(gdb) {c}\n{g.command(c.strip(), min(timeout, 600))}")
+            if g.running:
+                break
+        except (RuntimeError, OSError) as e:
+            close_gdb(run_id, gem5_gdbs)
+            out.append(f"(gdb) {c}\n{e}\n{outcome(run_dir(run_id))}")
+            break
+    return clip("\n".join(out))
+
+
+TASK_STATES = {0: "running", 1: "sleeping", 2: "waiting for a device or lock", 4: "stopped", 8: "traced", 0x402: "idle"}
+TASK_SPAN = 12288  # enough to hold the name; the saved stack pointer is behind it
+
+
+def task_list(memory, init_task):
+    """The kernel's processes, from its memory. The places of the fields differ between kernels, so they are found by what
+    is known about the first tasks: swapper is 0, the first program is 1 and kthreadd is 2, in a ring."""
+    def u64(raw, at):
+        return struct.unpack_from("<Q", raw, at)[0]
+
+    def name(raw):
+        return raw[comm:comm + 16].split(b"\0")[0].decode(errors="replace")
+
+    fail = ValueError("could not find the kernel's process list: the kernel has not started its first program yet, or its layout is unknown")
+    first = memory(init_task, TASK_SPAN)
+    comm = first.find(b"swapper")
+    if comm < 0:
+        raise fail
+    span = comm + 16
+    for ring in range(0, comm, 8):
+        second = u64(first, ring) - ring
+        if second >> 63 == 0 or second == init_task or u64(first, ring + 8) >> 63 == 0:
+            continue
+        try:
+            one = memory(second, span)
+            third = u64(one, ring) - ring
+            two = memory(third, span) if third >> 63 else b""
+        except (ValueError, struct.error):
+            continue  # not a pointer to a task
+        if len(two) == span and name(two) == "kthreadd" and u64(two, ring + 8) == second + ring:
+            break
+    else:
+        raise fail
+    known = (first, one, two)
+    pid = next((o for o in range(0, comm, 4) if [struct.unpack_from("<II", t, o) for t in known] == [(0, 0), (1, 1), (2, 2)]), None)  # pid and tgid
+    stack = next((o for o in range(8, 256, 8) if all(u64(t, o) >> 63 and not u64(t, o) & 0xFFF for t in known)), None)
+    if pid is None or stack is None:
+        raise fail
+    tasks, at = [], init_task
+    while len(tasks) < 2000:
+        raw = memory(at, span)
+        code, flags = struct.unpack_from("<I", raw, stack - 8)[0], struct.unpack_from("<I", raw, stack + 12)[0]
+        tasks.append({"at": at, "pid": struct.unpack_from("<I", raw, pid)[0], "name": name(raw), "stack": u64(raw, stack),
+                      "state": TASK_STATES.get(code, f"state {code:#x}"), "kernel": bool(flags & 0x200000)})
+        at = u64(raw, ring) - ring
+        if at == init_task:
+            break
+    return tasks
+
+
+SCHEDULER = r"(__)?(schedule|switch_to|io_schedule|cond_resched|preempt_|ret_from_fork|kthread$)"  # these never say what a task waits for
+
+
+def called(address, before):
+    """What the x86 call instruction in front of a return address calls: an address, 0 for a call through a pointer, None if it is no call."""
+    if before[3] == 0xE8:
+        return address + struct.unpack_from("<i", before, 4)[0]
+    # call *%reg (ff d0), with a prefix (41 ff d0), call *disp8(%reg) and call *disp32(%reg or %rip)
+    return 0 if any(before[i] == 0xFF and before[i + 1] >> 3 & 7 == 2 for i in (1, 2, 5, 6)) else None
+
+
+def unsigned(address, kernel_address):
+    """An ARM return address without its signature (pointer authentication), which fills the upper bits. Bit 55 still tells kernel from user."""
+    low = (1 << 39) - 1
+    return kernel_address & ~low | address & low if address >> 55 & 1 else address
+
+
+def real_calls(stack):
+    """Indexes of the entries that form one chain of calls. A stack also holds return addresses left over from earlier calls. Each real
+    entry calls the function of the entry before it, so the best linked chain wins. Jumps between functions can break one link."""
+    best = []
+    for j, (_, target) in enumerate(stack):
+        options = [(0 if j == 0 else -99, [j])]
+        for i in range(j):
+            score, chain = best[i]
+            options.append((score + (4 if target == stack[i][0] else -1 if target is None else -6), [*chain, j]))
+        best.append(max(options, key=lambda o: o[0]))
+    return max(best, key=lambda o: o[0])[1] if best else []
+
+
+@tool
+def os_tasks(run_id: str, pid: int = -1) -> str:
+    """List the processes of a simulated Linux, their state, and the kernel function each one waits in. Reads the kernel's memory, so it
+    works when the console hangs. The guest pauses for a moment and then goes on.
+
+    pid: show one process with its kernel call stack, newest call first. On x86 it is worked out without debug information, so a wrong entry is possible.
+    """
+    had = run_id in gdbs
+    g = open_gdb(run_id)
+    dump, names, x86 = run_dir(run_id) / "tasks.bin", {}, is_x86(run_dir(run_id) / "board.py")
+
+    def memory(address, size):
+        out = g.command(f"dump binary memory {dump} {address:#x} {address + size:#x}")
+        if "error" in out:
+            raise ValueError(out.strip())
+        return dump.read_bytes()
+
+    def function(address):
+        if address not in names:
+            m = re.match(r"(\S+)( \+ \d+)? in section (\.\S*text|\.text\S*)", g.command(f"info symbol {address:#x}"))
+            names[address] = (m[1], bool(m[2])) if m else ("", False)
+        return names[address]
+
+    def calls(task):
+        """Functions on a sleeping task's kernel stack, newest first."""
+        raw = memory(task["at"] + saved, 8)
+        sp = struct.unpack("<Q", raw)[0]
+        if not task["stack"] <= sp < task["stack"] + 0x4000:
+            return []
+        if not x86:  # ARM kernels keep a chain of (next, return address) records, so nothing has to be worked out
+            names = []
+            while task["stack"] <= sp < task["stack"] + 0x4000 and len(names) < 60:
+                following, back = struct.unpack("<2Q", memory(sp, 16))
+                names.append(function(unsigned(back, init_task))[0])
+                if following <= sp:
+                    break
+                sp = following
+            return [n for n in names if n]
+        words = struct.unpack(f"<{(task['stack'] + 0x4000 - sp) // 8}Q", memory(sp, (task["stack"] + 0x4000 - sp) // 8 * 8))
+        stack = []
+        for w in words:
+            if abs(w - init_task) < 1 << 26 and function(w)[1]:  # inside a function, and not at its first byte
+                target = called(w, memory(w - 8, 8))
+                if target is not None:
+                    name = function(target)[0] if target else ""
+                    stack.append((function(w)[0], None if not name or "indirect_thunk" in name else name))
+        names = [stack[i][0] for i in real_calls(stack[:80])]
+        first = next((i for i, n in enumerate(names) if re.match(r"entry_|ret_from_fork", n)), len(names))
+        return names[:first + 1]  # what is behind the way into the kernel is older
+
+    try:
+        if g.running:
+            raise ValueError("the guest is running under GDB; send gdb(['interrupt']) first")
+        m = re.search(r"0x([0-9a-f]+)", g.command("info address init_task"))
+        if not m:
+            raise ValueError("this kernel has no name for its first process (the default RISC-V kernel names functions only), so its processes cannot be listed")
+        init_task = int(m[1], 16)
+        enter_kernel(run_id, g, had)
+        tasks = task_list(memory, init_task)
+        # Where the scheduler saves the stack pointer of a task: the first place that points into the task's own stack in all of these.
+        asleep = [(t["stack"], memory(t["at"], TASK_SPAN)) for t in tasks[1:] if t["state"] != "running"][:8]
+        saved = next((o for o in range(0, TASK_SPAN, 8) if asleep and all(
+            stack < struct.unpack_from("<Q", raw, o)[0] < stack + 0x4000 for stack, raw in asleep)), None)
+        if pid >= 0:
+            tasks = [t for t in tasks if t["pid"] == pid]
+            if not tasks:
+                raise ValueError(f"no process {pid}")
+        rows = []
+        for t in tasks:
+            stack = calls(t) if saved and t["state"] != "running" else []
+            waits = next((f for f in stack if not re.match(SCHEDULER, f)), "")
+            rows.append(f"{t['pid']:>5}  {'[' + t['name'] + ']' if t['kernel'] else t['name']:<20} {t['state']}" + (f", in {waits}" if waits else ""))
+            if pid >= 0:
+                rows += [f"         {f}" for f in stack] or ["         (it is running, so its stack is in the CPU: see boot_report or gdb(['bt']))"]
+    finally:
+        if not had:
+            leave_gdb(run_id)
+    stuck = [r.split()[0] for r in rows if "waiting for a device" in r]
+    note = f"\nwaiting for a device or lock: {', '.join(stuck)}. Call this again: the same process in the same function means it is stuck." if stuck and pid < 0 else ""
+    return clip("  pid  name ([kernel thread])  state\n" + "\n".join(rows) + note)
 
 
 HIGH = 0xFFFFFFFF80000000  # Linux x86-64 __START_KERNEL_map
@@ -1197,6 +1425,24 @@ def where(run_id):
             leave_gdb(run_id)
 
 
+def enter_kernel(run_id, g, had):
+    """While a user program runs, the kernel's memory can be hidden (always on ARM). Then go on to the next timer tick, which is in the kernel."""
+    if g.running or "Cannot access" not in g.command("x/1gx &init_task"):
+        return
+    m = re.search(r"= 0x([0-9a-f]+)", g.command("p/x $cs" if is_x86(run_dir(run_id) / "board.py") else "p/x $cpsr"))
+    user = m and (int(m[1], 16) & 3 == 3 if is_x86(run_dir(run_id) / "board.py") else int(m[1], 16) & 0xF == 0)
+    if not user:
+        return
+    if had or on_kvm(run_dir(run_id)):
+        raise ValueError("a user program is running at this moment, and the kernel's memory is hidden from it. Let the guest go on a little and call this again")
+    g.command("thbreak *update_process_times")
+    g.command("continue", timeout=30)
+    if g.running:
+        g.command("interrupt")
+        g.command("delete")
+        raise ValueError("a user program is running and the kernel's memory is hidden from it; no timer tick came in 30 seconds. Call this again")
+
+
 @tool
 def kernel_log(run_id: str) -> str:
     """Read the kernel's message buffer straight from guest memory. Works even when the serial console shows nothing."""
@@ -1220,6 +1466,7 @@ def kernel_log(run_id: str) -> str:
         return dump.read_bytes()
 
     try:
+        enter_kernel(run_id, g, had)
         if "No symbol" in g.command("info address prb"):  # before Linux 5.10
             text = printable(memory(number("*(unsigned long*)&log_buf"), number("*(unsigned int*)&log_buf_len")))
         else:

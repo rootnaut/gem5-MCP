@@ -14,7 +14,7 @@ description: Use when starting any work with the gem5 simulator, or when a gem5 
 | Request | Skill | First tools |
 |---|---|---|
 | Make, change or connect a machine: cores, caches, memory size, disk controller, PCI, Ethernet | `gem5-board` | `create_board`, `check_board`, `board_map` |
-| A run, an OS or a program fails, hangs, prints nothing or gives a wrong result | `gem5-debug` | `boot_report`, `search_log`, `gdb` |
+| A run, an OS or a program fails, hangs, prints nothing or gives a wrong result | `gem5-debug` | `boot_report`, `os_tasks`, `search_log`, `gdb` |
 | Programs, disks, kernels, benchmarks; mark the part to measure | `gem5-workload` | `compile_guest`, `make_disk` |
 | CPU models, pipeline, branch prediction | `gem5-cpu` | `create_board`, `write_board`, `pipeline` |
 | Caches, prefetchers, DRAM, coherence, the network inside the chip | `gem5-memory` | `write_board`, `stats` |

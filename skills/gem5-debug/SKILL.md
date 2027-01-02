@@ -14,6 +14,7 @@ failure can be replayed exactly and looked at more closely each time.
 |---|---|---|
 | `check_board` fails, or the run ends at once with `fatal`, `panic` or a Python error | gem5 or the board | Section 2 |
 | An OS boot stops, panics or prints nothing | the OS | `boot_report`, then [boot](references/boot.md) |
+| The OS is up, then hangs or a process is stuck | the OS | `os_tasks`, then [OS](references/os.md) |
 | One program crashes or prints a wrong answer | the program, or gem5 | Section 3 |
 | Everything runs, but the numbers look wrong | the experiment | Section 4 |
 | Nothing moves any more | any | Two `boot_report`s some seconds apart. The same function twice means a loop: `trace` with `Exec` for 0.2 seconds |
@@ -24,7 +25,8 @@ failure can be replayed exactly and looked at more closely each time.
    - `fatal` means the user's settings are wrong. `panic` and `assert` mean gem5 met something it does not expect: often a bug.
 2. Find the named part with `board_map(name, filter=..., ports=True)`.
 3. If the message names a C++ file, read that line in the workspace's `gem5/src` to see what it checks.
-4. Trace that part: `debug_flags_list` finds its flag. Start shortly before the failing tick with `debug_flags` and `debug_start`.
+4. Look at gem5's own C++ code while it runs: [gem5](references/gem5.md).
+5. Trace that part: `debug_flags_list` finds its flag. Start shortly before the failing tick with `debug_flags` and `debug_start`.
 
 ## 3. One program
 

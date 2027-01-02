@@ -35,6 +35,9 @@ No operating system is needed, so this is the fastest kind of experiment.
 `boot_report` names the last step reached and known problems, such as a wrong `root=`. `kernel_log` reads the kernel's messages from
 memory, even when the console is silent.
 
+When the OS is up and then hangs, `os_tasks` shows every process and what it waits for. When gem5 itself crashes or hangs,
+`gdb(target="gem5")` shows where in its C++ code.
+
 ### 4. Debug from the very first instruction
 
 > Stop at the first instruction and take me to `start_kernel`.
@@ -198,8 +201,13 @@ Checks a boot: how far it got, the time of each step, known problems with advice
 #### `kernel_log(run_id)`
 Reads the kernel's messages from guest memory, for when the console shows nothing. Does not work with the default RISC-V kernel.
 
-#### `gdb(run_id, commands, timeout=60)`
-Runs GDB commands on the simulated CPU. Breakpoints stay between calls. Send `["detach"]` to let the guest run on.
+#### `os_tasks(run_id, pid=-1)`
+Lists the processes of a simulated Linux, their state, and the kernel function each one waits in. Works when the console hangs, because it reads
+the kernel's memory. `pid` shows the kernel calls of one process. x86 and ARM; the default RISC-V kernel does not have the names it needs.
+
+#### `gdb(run_id, commands, timeout=60, target="guest")`
+With `target="gem5"` it debugs the gem5 program itself, with its C++ source lines: for crashes of gem5 and for your own plugins.
+Otherwise it runs GDB commands on the simulated CPU. Breakpoints stay between calls. Send `["detach"]` to let the guest run on.
 
 #### `trace(run_id, flags, seconds=0)`
 Turns gem5 traces on or off while it runs. `-Exec` turns `Exec` off. Give `seconds`, because traces grow by many MB each second.

@@ -123,7 +123,7 @@ read `CONTRIBUTING.md` and `TESTING.md` there.
 1. `setup_status` shows no failed build, and `check_board` accepts a board that uses the part.
 2. `search_log` shows its debug messages, at ticks that make sense.
 3. The program still gives the right answer, and a run without the part gives the same numbers as before.
-4. It hangs, crashes or does nothing: `gem5-debug`. Fix the plugin here, build, and run the same case again.
+4. It hangs, crashes or does nothing: `gem5-debug`, which can also stop inside your C++ code with `gdb(..., target="gem5")`. Fix the plugin here, build, and run the same case again.
 
 ## Next
 

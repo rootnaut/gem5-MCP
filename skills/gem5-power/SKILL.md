@@ -47,7 +47,8 @@ McPAT estimates power and area from a description of the chip and its activity, 
 
 - **The copy in gem5 v26 (`ext/mcpat`) is not ready to use.** It compiles, but it crashed on all 12 of its own example files here: it expects a
   `type` on each component, and those files do not have it.
-- Use the original from https://github.com/hplabs/mcpat instead. Not tested with these tools.
+- Use the original from https://github.com/hplabs/mcpat instead. Remove `-m32` from `mcpat.mk` and `cacti/cacti.mk`, and compile it with `make` in gem5's container.
+  Its `ARM_A9_2GHz.xml` example worked here. `Xeon.xml` and `Niagara1.xml` had not ended after 75 seconds.
 - gem5's statistics must be converted to McPAT's XML. There are converters, such as [Gem5ToMcPAT-Parser](https://github.com/Dhruv-Acharya/Gem5ToMcPAT-Parser) and
   [gem5McPATparse](https://github.com/UDC-GAC/gem5McPATparse), but they are for older gem5 versions and statistics have been renamed since. Compare every value in the
   XML with `stats` before you trust a result: a name that is not found often becomes 0.

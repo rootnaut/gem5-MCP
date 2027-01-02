@@ -38,7 +38,7 @@ m5_exit(0);      /* ends the run here, so the last statistics are exactly work()
 - Print results before `m5_exit`, and flush them with fflush.
 - Make the compiler keep the work: store the result in a `volatile` variable.
 - These functions do not exist on a real CPU: the program stops with an illegal instruction there.
-- Under Linux on a `make_disk` disk, the command `m5` does the same: `run="m5 resetstats; /root/bench; m5 exit"`.
+- Under Linux on a `make_disk` disk, the command `m5` does the same: `run="m5 resetstats; /root/bench; m5 exit"`. Its message about `/dev/gem5_bridge` is harmless.
 
 ## gem5 Resources
 

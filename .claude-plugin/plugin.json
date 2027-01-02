@@ -1,7 +1,7 @@
 {
   "name": "gem5-mcp",
   "displayName": "gem5 MCP",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Build, run, measure and debug gem5 simulated machines, by asking.",
   "author": {
     "name": "rootnaut",

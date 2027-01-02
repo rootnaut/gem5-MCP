@@ -20,8 +20,10 @@ SPECTRE = (s.CODE / "examples/spectre_v1.c").read_text()
 
 
 @pytest.fixture
-def run():
-    started = []
+def run(monkeypatch):
+    started, names, safe_name = [], set(), s.safe_name
+    # Every tool that makes a file checks its name first. A test deletes only its own files, so parts of this suite can run side by side.
+    monkeypatch.setattr(s, "safe_name", lambda name: names.add(name) or safe_name(name))
 
     def go(board, **kw):
         rid = f"{TAG}-{board}"[:40]
@@ -35,7 +37,8 @@ def run():
         shutil.rmtree(s.RUNS / rid)
     for folder in ("boards", "disks", "programs"):  # everything these tests create is named test-*
         for p in (s.ROOT / folder).glob("test-*"):
-            shutil.rmtree(p) if p.is_dir() else p.unlink()
+            if p.name.split(".")[0] in names:
+                shutil.rmtree(p) if p.is_dir() else p.unlink()
 
 
 def program(name, source, cpu, flags=None):
@@ -159,6 +162,29 @@ def test_pipeline_view(run):
     assert lines[0].startswith("O3PipeView:fetch:") and lines[-1].startswith("O3PipeView:retire:")
 
 
+@kvm
+def test_look_inside_the_os_and_gem5(run):
+    s.make_disk("test-look", overwrite=True)
+    s.create_board("test-look", cpu="kvm", disk="disks/test-look.img", overwrite=True)
+    rid = run("test-look", until="/ # ")
+    s.console_send(rid, "sleep 1000 &")
+    for _ in range(20):  # the shell gives its prompt before the new process gets to its sleep
+        tasks = s.os_tasks(rid)
+        if sleeper := re.search(r"(\d+)  \S+ +sleeping, in \S*nanosleep", tasks):
+            break
+        time.sleep(0.2)
+    assert sleeper and "[kthreadd]" in tasks, tasks
+    assert "entry_SYSCALL_64" in s.os_tasks(rid, int(sleeper[1])).splitlines()[-1]
+    out = s.gdb(rid, ["break gem5::Uart8250::write"], target="gem5")
+    assert "uart8250.cc" in out
+    s.gdb(rid, ["continue"], target="gem5", timeout=1)
+    assert "stopped at a breakpoint" in s.console_send(rid, "echo ALIVE", wait=5)
+    with pytest.raises(ValueError, match="gem5 itself is stopped"):
+        s.boot_report(rid, sample_cpu=False) and s.control_run(rid, "status")
+    assert "gem5::Uart8250::write" in s.gdb(rid, ["bt 2", "delete", "detach"], target="gem5")
+    assert "ALIVE" in s.console_send(rid, "echo ALIVE")
+
+
 def test_gdb_left_behind_by_a_closed_session(run):
     rid = run(program("loop", "int main(void){for(volatile int i=0;;i++); return 0;}", "atomic"))
     assert "still running" in s.gdb(rid, ["continue"], timeout=3)
@@ -182,10 +208,14 @@ def test_other_architectures(run, arch):
     assert "matched" in s.wait_for(rid, "Linux version", 60)
     assert "matched" in s.wait_for(rid, "GEM5MCP_RUN_DONE", 400)
     assert {"arm": "aarch64", "riscv": "riscv64"}[arch] in s.console_send(rid, "uname -m", wait=60)
-    if arch == "riscv":  # this kernel names its functions only, not its log buffer
+    if arch == "riscv":  # this kernel names its functions only, not its log buffer or its first process
+        with pytest.raises(ValueError, match="cannot be listed"):
+            s.os_tasks(rid)
         with pytest.raises(ValueError, match="only those of functions"):
             s.kernel_log(rid)
     else:
+        tasks = s.os_tasks(rid)
+        assert re.search(r"    1  \S+ +sleeping, in \w+", tasks) and "[kthreadd]" in tasks, tasks
         s.kernel_log(rid)
         assert "Linux version" in (s.RUNS / rid / "kernel.log").read_text()
 

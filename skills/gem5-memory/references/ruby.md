@@ -18,10 +18,12 @@ chooses the build, so start the script with the line `# ISA.ALL: the gem5 build 
 From `gem5.components.cachehierarchies`:
 
 - `ruby.mesi_two_level_cache_hierarchy`: what `create_board(cache="ruby")` uses.
-- `ruby.mesi_three_level_cache_hierarchy`: not tested with these tools.
+- `ruby.mesi_three_level_cache_hierarchy`: tested with two x86 `timing` cores and the `ALL` build. Here the `assoc` values are strings:
+  `MESIThreeLevelCacheHierarchy(l1i_size="32KiB", l1i_assoc="8", l1d_size="32KiB", l1d_assoc="8", l2_size="256KiB", l2_assoc="8", l3_size="1MiB", l3_assoc="16", num_l3_banks=1)`
 - `chi.private_l1_private_l2_cache_hierarchy`: ARM's CHI. Tested with two x86 `timing` cores:
   `PrivateL1PrivateL2CacheHierarchy(l1i_size="32KiB", l1i_assoc=8, l1d_size="32KiB", l1d_assoc=8, l2_size="256KiB", l2_assoc=8)`
-- `chi.private_l1_private_l2_shared_l3_mesh_cache_hierarchy`: CHI on a mesh network. Not tested with these tools.
+- `chi.private_l1_private_l2_shared_l3_mesh_cache_hierarchy`: CHI on a mesh network. It needs a board with DMA ports, so it stops on
+  `SimpleBoard` with `does not have DMA Ports`. gem5's example for ARM is `configs/example/arm/noc_configs/mesh_2x4.py`. Not tested on such a board.
 
 ## The network
 
@@ -51,4 +53,5 @@ runpy.run_path(f"{G}/configs/example/garnet_synth_traffic.py", run_name="__m5_ma
 - `Possible Deadlock detected` names the controller and address that waited too long. Trace it with the `ProtocolTrace` flag, shortly before that tick.
 - `Invalid transition` means that the state machine has no rule for this message in this state.
 - After a change to a `.sm` file, build again with `setup_build`. Never edit the generated files in `build/`.
-- Test a changed protocol with gem5's random tester, `configs/example/ruby_random_test.py`, before any real program. Not tested with these tools.
+- Test a changed protocol with gem5's random tester, `configs/example/ruby_random_test.py`, before any real program. Tested with
+  `--maxloads=100 --num-cpus=4 --protocol=MESI_Two_Level`, in a board that runs it as shown in `gem5-gpu` for the GPU tester. It ends with `Ruby Tester completed`.

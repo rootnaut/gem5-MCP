@@ -3,6 +3,7 @@
 Puts the console and GDB on Unix sockets in the run folder and lets the MCP
 server send commands to a simulation that is already running.
 """
+import ctypes
 import json
 import os
 import runpy
@@ -25,6 +26,10 @@ try:
     BaseKvmCPU.usePerf = False  # containers normally may not use perf
 except ImportError:
     pass
+
+
+# Lets a GDB in the same container attach to gem5 itself (PR_SET_PTRACER, PR_SET_PTRACER_ANY). Needs no extra rights.
+ctypes.CDLL(None).prctl(0x59616D61, ctypes.c_ulong(-1), 0, 0, 0)
 
 
 def arm():

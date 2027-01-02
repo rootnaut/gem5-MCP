@@ -270,6 +270,54 @@ def test_the_build_can_be_named_without_hiding_the_guest(tmp_path):
     assert s.is_x86(f)
 
 
+def test_the_process_list_is_found_in_a_kernel_without_debug_information():
+    # A made-up kernel: three tasks in a ring. The layout is not the real one, because the code has to find it.
+    base, size = 0xFFFFFFFF82000000, 0x4000
+    ram = bytearray(3 * size)
+    stacks = [base + 0x100000 + i * 0x4000 for i in range(3)]
+    for i, (name, pid, state, flags) in enumerate([(b"swapper/0", 0, 0, 0x200002), (b"init", 1, 1, 0x100), (b"kthreadd", 2, 1, 0x208040)]):
+        at = i * size
+        struct.pack_into("<QIIQII", ram, at + 8, 0, state, 0, stacks[i], 2, flags)
+        struct.pack_into("<QQ", ram, at + 0x200, base + (i + 1) % 3 * size + 0x200, base + (i - 1) % 3 * size + 0x200)
+        struct.pack_into("<I", ram, at + 0x280, pid)  # a field that only looks like the process number
+        struct.pack_into("<II", ram, at + 0x300, pid, pid)
+        ram[at + 0x500:at + 0x500 + len(name)] = name
+    tasks = s.task_list(lambda address, n: bytes(ram[address - base:address - base + n]), base)
+    assert [(t["pid"], t["name"], t["state"], t["kernel"]) for t in tasks] == [
+        (0, "swapper/0", "running", True), (1, "init", "sleeping", False), (2, "kthreadd", "sleeping", True)]
+    assert tasks[1]["stack"] == stacks[1]
+    with pytest.raises(ValueError, match="process list"):
+        s.task_list(lambda address, n: bytes(n), base)
+
+
+def test_stack_leftovers_are_dropped():
+    # (function that the return address is in, function that its call instruction calls; None for a call through a pointer)
+    stack = [("__schedule", "__switch_to"), ("schedule", "__schedule"), ("old_leftover", "printk"), ("do_poll", "schedule"),
+             ("old_handler", None), ("sys_poll", "do_poll"), ("do_syscall_64", None), ("entry", "do_syscall_64")]
+    assert [stack[i][0] for i in s.real_calls(stack)] == ["__schedule", "schedule", "do_poll", "sys_poll", "do_syscall_64", "entry"]
+    tail_call = [("__schedule", "x"), ("schedule", "__schedule"), ("wait", "gone_by_tail_call"), ("caller", "wait"), ("entry", "caller")]
+    assert s.real_calls(tail_call) == [0, 1, 2, 3, 4]
+    assert s.real_calls([]) == []
+
+
+def test_call_instructions_are_decoded():
+    at = 0xFFFFFFFF81000100
+    assert s.called(at, b"\0\0\0\xe8" + struct.pack("<i", -0x80)) == at - 0x80
+    assert s.called(at, b"\0\0\0\0\0\0\xff\xd0") == 0 and s.called(at, bytes(8)) is None
+
+
+def test_signed_return_addresses_on_arm_are_cleaned():
+    image = 0xFFFFFFC008BEF700
+    assert s.unsigned(0xC2BA7BC0087B48CC, image) == 0xFFFFFFC0087B48CC  # from a real ARM kernel
+    assert s.unsigned(0xFFFFFFC008095F78, image) == 0xFFFFFFC008095F78
+    assert s.unsigned(0x0000007FB7E01234, image) == 0x0000007FB7E01234  # a user address
+
+
+def test_gdb_refuses_an_unknown_target():
+    with pytest.raises(ValueError, match="guest"):
+        s.gdb("x", ["bt"], target="kernel")
+
+
 def test_pipeline_marks_squashed_instructions():
     lines = [f"O3PipeView:{x}" for x in (
         "fetch:1000:0x00401000:0:1:  mov rax, 1", "decode:2000", "rename:3000", "dispatch:4000", "issue:5000", "complete:6000", "retire:7000:store:0",

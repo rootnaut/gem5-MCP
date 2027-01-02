@@ -128,6 +128,10 @@ The server refuses a board that does not match the checkpoint, instead of lettin
 
 > Break on `vfs_read` and show me who called it.
 
+> Linux is up but hangs. Which process is stuck, and on what?
+
+> gem5 itself crashes with my plugin. Stop it there and show me the C++ code.
+
 This is what the project is really for. Each stage of a boot has a tool that can see it:
 
 | Where it fails | What helps |
@@ -136,6 +140,9 @@ This is what the project is really for. Each stage of a boot has a tool that can
 | At the first instructions | `start_run(wait_for_gdb=True)`: GDB stops before the kernel runs anything |
 | Before the console works | `kernel_log`: reads the kernel's messages from the simulated memory |
 | Later in the boot | `boot_report`: how far it got, what failed, and which function each CPU is in |
+| The OS is up, then hangs | `os_tasks`: every process, and the kernel function each one waits in. Works when the console is dead |
+| In a program inside the OS | `gdb`: breakpoints in your program, with its source lines and variables |
+| In gem5 itself, or your plugin | `gdb(target="gem5")`: breakpoints in gem5's C++ code |
 | Anywhere | `trace`: turn gem5's traces on and off while it runs, without a restart |
 
 `boot_report` also confirms a good boot, step by step, and lists kernel messages that mention an error or a failure. When a
@@ -150,6 +157,16 @@ problems found:
   -> The kernel cannot find or read its root disk. Check root= (...)
 - [    0.613947] Kernel panic - not syncing: VFS: Unable to mount root fs on unknown-block(0,0)
   -> Kernel panic. The message after 'not syncing' is the reason.
+```
+
+A real `os_tasks`, shortened, and then one process of it. The shell waits for typing, and another program is asleep:
+
+```
+  pid  name ([kernel thread])  state
+    1  sh                   sleeping, in do_poll.constprop
+    2  [kthreadd]           sleeping, in kthreadd
+  116  [jbd2/sda-8]         sleeping, in kjournald2
+  124  sh                   sleeping, in do_nanosleep
 ```
 
 And a real session from the first instruction. There is no BIOS or boot loader: gem5 starts the kernel directly.
@@ -182,7 +199,7 @@ trace for [Konata](https://github.com/shioyadan/Konata), a pipeline viewer that 
 ```mermaid
 flowchart LR
     U["You"] --> A["Claude Code<br/>or another MCP client"]
-    A <-->|MCP| S["gem5-MCP server<br/>24 tools, a map of guides"]
+    A <-->|MCP| S["gem5-MCP server<br/>25 tools, a map of guides"]
     subgraph D["Docker container"]
         G["gem5"] --> L["Simulated PC<br/>Linux or one program"]
         B["GDB"] --> G
@@ -205,7 +222,7 @@ There is no AI in the server. The assistant decides what to do, and the server d
 | Guest software | `compile_guest` `make_disk` |
 | Runs | `start_run` `wait_for` `list_runs` `stop_run` `control_run` |
 | Console | `console_read` `console_send` |
-| Debugging | `boot_report` `kernel_log` `gdb` `trace` `debug_flags_list` `search_log` |
+| Debugging | `boot_report` `os_tasks` `kernel_log` `gdb` `trace` `debug_flags_list` `search_log` |
 | Results | `stats` `pipeline` |
 
 ### Skills: a map of gem5
@@ -225,7 +242,19 @@ and files fit a request. Skills send the assistant to each other, for example fr
 | [`gem5-power`](skills/gem5-power/SKILL.md) | Power and energy |
 | [`gem5-gpu`](skills/gem5-gpu/SKILL.md) | AMD GPU models |
 
-What has not been tried on real gem5 is marked "not tested" in the skill itself.
+What has been tried on real gem5 v26.0, on an x86 PC:
+
+| | Tested | Not tested |
+|---|---|---|
+| Machines | x86 Linux on KVM, `atomic` and `o3`; ARM and RISC-V Linux on `atomic` | Two machines on one network, ARM and RISC-V with several cores |
+| Memory | Classic caches with 2 and 3 levels, MESI with 2 and 3 levels, CHI, Garnet, DDR4, DDR5, traffic generators, the random protocol tester | The CHI mesh: it needs a board with DMA ports |
+| CPU | Branch predictors, pipeline view, SimPoint profiling | LoopPoints, running from SimPoints |
+| Power | Power models, DRAM energy, one example of the original McPAT | Temperature, DVFS, gem5's numbers in McPAT |
+| Your own parts | A plugin: build, use, change, remove | DRAMSim3, DRAMSys, SST, SystemC |
+| GPU | The GPU memory tester | GPU programs (they need a disk image of many GB) |
+| Benchmarks | Your own C programs, gem5 Resources | GAPBS, NPB, SPEC |
+
+The skills say the same at each place.
 
 AI tools without skills get the same text from the `guide` tool.
 
@@ -247,7 +276,10 @@ the assistant sees those runs too. [More about the editor](skills/gem5/reference
 - GDB does not work on boards with more than one KVM core.
 - Checkpoints with several cores or Ruby caches have not been tested. Take the checkpoint before a CPU switch.
 - Function names can be restored for x86-64 and RISC-V kernels from Linux 4.6 to 6.3. Tested with 5.4 and 5.15 on x86, 5.10 on RISC-V.
-- `kernel_log` does not work with the default RISC-V kernel, which holds the names of functions only. Its messages are on the console.
+- `os_tasks` was tested with Linux 5.15 on x86 and the default ARM kernel, with one core. On x86 it works out a process's calls without debug
+  information, so a wrong entry is possible.
+- `gdb(target="gem5")` needs 15 to 30 seconds to attach, and the simulation stands still while you look.
+- `kernel_log` and `os_tasks` do not work with the default RISC-V kernel, which holds the names of functions only. Its messages are on the console.
 - The Linux 5.4 kernel does not boot on KVM on hosts with split-lock protection. The default there is 5.15.
 
 ## Questions
@@ -284,7 +316,7 @@ boards with several cores or an `o3` CPU, checkpoints with several cores, and mo
 git clone https://github.com/rootnaut/gem5-MCP && cd gem5-MCP
 python3 -m venv .venv && .venv/bin/pip install "mcp>=2.4,<3" pytest
 .venv/bin/pytest -q tests/test_unit.py   # seconds, needs no gem5
-.venv/bin/pytest -q tests                # everything, 2 minutes once gem5 is built, 6 with ARM and RISC-V
+.venv/bin/pytest -q tests                # everything, 3 minutes once gem5 is built, 7 with ARM and RISC-V
 ```
 
 [`server.py`](server.py) holds the tools, [`launch.py`](launch.py) runs inside gem5, and [`symbols.py`](symbols.py) restores

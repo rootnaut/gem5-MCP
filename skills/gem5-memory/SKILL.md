@@ -40,7 +40,14 @@ Change the `memory = ...` line. From `gem5.components.memory`: `SingleChannelDDR
 `DIMM_DDR5_6400("1GiB")` was tested. DRAMSim3 and DRAMSys are other DRAM simulators that gem5 can use: `gem5-extend`.
 
 To load a memory system without a CPU, use the traffic generators in `gem5.components.processors` (`LinearGenerator`, `RandomGenerator`). gem5's example is
-`configs/example/gem5_library/memory_traffic.py`. Not tested with these tools.
+`configs/example/gem5_library/memory_traffic.py`. Tested: 40 GB/s asked from one DDR4-2400 channel gave 13.9 GB/s (`dram.bwTotal`).
+
+```python
+from gem5.components.boards.test_board import TestBoard
+from gem5.components.processors.linear_generator import LinearGenerator
+board = TestBoard(clk_freq="3GHz", generator=LinearGenerator(num_cores=1, duration="100us", rate="40GB/s", max_addr=2**27),
+                  memory=SingleChannelDDR4_2400("1GiB"), cache_hierarchy=None)
+```
 
 ## Read the result
 
