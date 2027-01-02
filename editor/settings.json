@@ -1,0 +1,4 @@
+{
+  "python.analysis.extraPaths": ["gem5/src/python"],
+  "basedpyright.analysis.extraPaths": ["gem5/src/python"]
+}

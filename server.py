@@ -11,6 +11,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -257,9 +258,31 @@ def control(run_id, action, timeout=20, **kw):
 # ---------------------------------------------------------------- setup
 
 
+def plugins():
+    """The folders with extra gem5 code that setup_build compiles in."""
+    folders = sorted(p for p in (ROOT / "plugins").glob("*") if p.is_dir() and not p.name.startswith("."))
+    for p in folders:
+        try:
+            safe_name(p.name)
+        except ValueError as e:
+            raise ValueError(f"cannot build the plugin folder {p.name!r}: {e}") from None
+    return folders
+
+
+def build_result(log):
+    """Empty after a good build, otherwise the end of the build log."""
+    return "" if log.strip().endswith("BUILD FINISHED") else log[-1500:].strip()
+
+
+def write_editor_files():
+    """Settings for VS Code and VSCodium. An existing .vscode belongs to the user and is left alone."""
+    if not (ROOT / ".vscode").exists():
+        shutil.copytree(CODE / "editor", ROOT / ".vscode")
+
+
 @tool
 def setup_status() -> str:
-    """Check that everything is ready: Docker, container image, gem5 build, kernel, guest tools, KVM."""
+    """Check that everything is ready: Docker, container image, gem5 build, plugins, kernel, guest tools, KVM."""
     lines = []
 
     def item(ok, name, fix=""):
@@ -272,6 +295,8 @@ def setup_status() -> str:
     item((GEM5 / "SConstruct").exists(), "gem5 source", "setup_build")
     built = sorted(p.parent.name for p in GEM5.glob("build/*/gem5.opt"))
     item(bool(built), f"gem5 binary {built}", "setup_build")
+    if names := [p.name for p in plugins()]:
+        lines.append(f"plugins in the next build: {names}")
     for arch, (isa, _, _, _, files, _) in ARCHES.items():
         needed = [m5_tool(arch), alpine(arch), *(f[0] for f in files)]
         if {isa, "ALL"} & set(built) or arch == "x86":
@@ -284,8 +309,8 @@ def setup_status() -> str:
     code, out = sh(["docker", "ps", "-q", "-f", "name=^gem5mcp-setup$"])
     if out:
         lines.append("BUILD IN PROGRESS, last output: " + read(ROOT / "build.log")[-300:].strip())
-    elif not built:
-        lines.append("Last build output: " + (read(ROOT / "build.log")[-1500:] or "none"))
+    elif failed := build_result(read(ROOT / "build.log")):
+        lines.append("LAST BUILD FAILED" + (", so the older gem5 is still in use" if built else "") + ". Its last output:\n" + failed)
     return "\n".join(lines)
 
 
@@ -294,6 +319,7 @@ def setup_build(isa: str = "X86", jobs: int = 0) -> str:
     """Download gem5 and compile it in Docker, in the background. Safe to repeat: finished steps are skipped.
 
     isa: X86, ARM, RISCV, or ALL for every architecture. Each compile is slow; follow it with setup_status.
+    Every folder in the workspace's plugins/ is compiled into gem5. Call this again after adding, changing or removing one.
     """
     if not re.fullmatch(r"[A-Za-z0-9_]+", isa):
         raise ValueError("bad isa name")
@@ -305,13 +331,17 @@ def setup_build(isa: str = "X86", jobs: int = 0) -> str:
         cached = re.search(r"MemAvailable:\s+(\d+)", read("/proc/meminfo"))
         mem_gb = int(cached[1]) / 1024**2 if cached else mem_gb
         jobs = max(1, min((os.cpu_count() or 2) - 2, int(mem_gb // 2)))
+    write_editor_files()
     q = shlex.quote
+    extra = plugins()
+    # Always given, even when empty: gem5 remembers the value of the build before.
+    extras = q("EXTRAS=" + ":".join(map(str, extra)))
     arches = [a for a, info in ARCHES.items() if isa in (info[0], "ALL")]
     # `env`, because a shell cannot set a variable that has a dot in its name.
     m5 = "".join(f" && env {ARCHES[a][2]}.CROSS_COMPILE={ARCHES[a][1]} scons build/{ARCHES[a][2]}/out/m5 "
                  f"&& cp build/{ARCHES[a][2]}/out/m5 {q(str(m5_tool(a)))}" for a in arches)
     build = " ".join(map(q, docker_run(
-        ["sh", "-c", f"cd {q(str(GEM5))} && scons build/{isa}/gem5.opt -j{jobs} --ignore-style && cd util/m5{m5}"],
+        ["sh", "-c", f"cd {q(str(GEM5))} && scons build/{isa}/gem5.opt {extras} -j{jobs} --ignore-style && cd util/m5{m5}"],
         "--rm", "--name", "gem5mcp-setup")))
     wanted = [f for a in arches for f in ARCHES[a][4]]
     wanted += [(alpine(a), f"{ALPINE}/{ARCHES[a][3]}/alpine-minirootfs-3.25.1-{ARCHES[a][3]}.tar.gz", ARCHES[a][5]) for a in arches]
@@ -337,7 +367,8 @@ done
 echo BUILD FINISHED"""
     with open(ROOT / "build.log", "w") as log:
         subprocess.Popen(["bash", "-c", script], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
-    return f"building {isa} with {jobs} jobs in the background; check setup_status"
+    with_plugins = f" and plugins {[p.name for p in extra]}" if extra else ""
+    return f"building {isa}{with_plugins} with {jobs} jobs in the background; check setup_status"
 
 
 def guides():
@@ -1469,5 +1500,43 @@ def control_run(run_id: str, action: str) -> str:
     return f"done at tick {r['tick']}" + (f", saved {path}" if action == "checkpoint" else "")
 
 
+def main(argv):
+    """`check <board>` and `run <board>` for a terminal or an editor. They share everything with the tools above."""
+    try:
+        match argv:
+            case ["check", board]:
+                text = check_board(board)
+                print(text)
+                return int(text.startswith("FAILED"))
+            case ["run", board]:
+                started = start_run(board)
+                print(started, flush=True)
+                follow(re.search(r"run_id=(\S+)", started)[1])
+                return 0
+        raise ValueError("use: check <board> or run <board>")
+    except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        print(f"gem5-mcp: {e}", file=sys.stderr)
+        return 1
+
+
+def follow(run_id):
+    """Print what a run writes until it ends. Ctrl+C stops only the printing."""
+    d, shown = run_dir(run_id), [0, 0]
+    try:
+        while True:
+            running = state(run_id).get("running")  # read before the output, so the last of it is not missed
+            for i, text in enumerate((read(d / "simout.txt"), console_text(d))):
+                print(text[shown[i]:], end="", flush=True)
+                shown[i] = len(text)
+            if not running:
+                print(f"\n{outcome(d)}")
+                return
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print(f"\n{run_id} is still running; stop it with the stop_run tool")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:]:
+        sys.exit(main(sys.argv[1:]))
     mcp.run()

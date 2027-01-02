@@ -23,7 +23,7 @@ The tools work for these too. Read the named `AGENTS.md` in gem5's own source (`
 | Request | Start with | gem5 source |
 |---|---|---|
 | Programs, disks, kernels, benchmarks | `compile_guest`, `make_disk` | `configs/AGENTS.md`, `configs/example/gem5_library` |
-| Add a new part to gem5 | `write_board` to use it | `src/learning_gem5/part2`, `src/python/AGENTS.md` |
+| Add a new part to gem5: a plugin | a folder in `plugins/`, `setup_build`, then `write_board` to use it | `src/learning_gem5/part2`, `src/python/AGENTS.md` |
 | CPU models, pipeline, branch prediction | `create_board`, `pipeline` | `src/cpu/AGENTS.md`, `src/cpu/pred` |
 | Caches, prefetchers, replacement, DRAM | `write_board`, `stats` | `src/mem/AGENTS.md`, `src/mem/cache` |
 | Coherence protocols and the network inside the chip | `write_board`, `stats` | `src/mem/ruby/AGENTS.md`, `src/mem/ruby/network` |
@@ -45,7 +45,10 @@ The workspace is the folder that `setup_status` prints, usually `~/gem5-mcp`.
 | Disks | `disks/` | `make_disk` makes them; a disk cannot be edited afterwards |
 | Programs for the guest | `programs/` | an editor (the `.c` file is beside the program) |
 | Runs: console, trace, statistics, checkpoints | `runs/<run_id>/` | `search_log`, `stats`; `konata.log` in Konata |
+| Plugins: your own gem5 parts | `plugins/` | an editor; `setup_build` compiles them |
 | gem5 itself | `gem5/` | an editor |
+
+To check and run boards from VS Code or VSCodium: [editor](references/editor.md).
 
 ## Common chains
 

@@ -51,6 +51,43 @@ def test_skills_point_only_to_things_that_exist(path):
         assert "\n## Check that it works\n" in text and "`gem5-debug`" in text
 
 
+def test_plugins_are_the_folders_in_the_workspace(tmp_path, monkeypatch):
+    monkeypatch.setattr(s, "ROOT", tmp_path)
+    assert s.plugins() == []
+    for name in ("b", "a", ".git"):
+        (tmp_path / "plugins" / name).mkdir(parents=True)
+    (tmp_path / "plugins/notes.txt").touch()
+    assert [p.name for p in s.plugins()] == ["a", "b"]
+    (tmp_path / "plugins/my plugin").mkdir()
+    with pytest.raises(ValueError, match="my plugin"):
+        s.plugins()
+
+
+def test_a_failed_build_is_reported():
+    assert s.build_result("") == s.build_result("x\nBUILD FINISHED\n") == ""
+    assert "error: no such thing" in s.build_result("scons\nerror: no such thing\n")
+
+
+def test_editor_files_never_replace_the_users_own(tmp_path, monkeypatch):
+    monkeypatch.setattr(s, "ROOT", tmp_path)
+    s.write_editor_files()
+    tasks = json.loads((tmp_path / ".vscode/tasks.json").read_text())["tasks"]
+    assert [t["label"] for t in tasks] == ["Check this board", "Run this board"]
+    assert all(t["command"] == "${workspaceFolder}/.server/scripts/gem5-mcp" for t in tasks)
+    shutil.rmtree(tmp_path / ".vscode")
+    (tmp_path / ".vscode").mkdir()
+    (tmp_path / ".vscode/settings.json").write_text("mine")
+    s.write_editor_files()
+    assert [p.name for p in (tmp_path / ".vscode").iterdir()] == ["settings.json"]
+
+
+def test_command_line_errors_are_one_line(capsys):
+    assert s.main(["run", "no-such-board"]) == 1
+    assert s.main(["fly", "x"]) == 1
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and "check" in err and len(err.splitlines()) == 2
+
+
 def test_boot_steps_and_odd_lines():
     log = "[    0.000000] Linux version 5\n[    0.5] smp: Brought up 1 node\n[    0.7] vio: probe failed with error -2\nGEM5MCP_USERSPACE_READY\n"
     steps = s.boot_steps(log)

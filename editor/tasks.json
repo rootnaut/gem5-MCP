@@ -1,0 +1,21 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Check this board",
+      "type": "process",
+      "command": "${workspaceFolder}/.server/scripts/gem5-mcp",
+      "args": ["check", "${fileBasenameNoExtension}"],
+      "options": { "env": { "GEM5MCP_HOME": "${workspaceFolder}" } },
+      "problemMatcher": []
+    },
+    {
+      "label": "Run this board",
+      "type": "process",
+      "command": "${workspaceFolder}/.server/scripts/gem5-mcp",
+      "args": ["run", "${fileBasenameNoExtension}"],
+      "options": { "env": { "GEM5MCP_HOME": "${workspaceFolder}" } },
+      "problemMatcher": []
+    }
+  ]
+}

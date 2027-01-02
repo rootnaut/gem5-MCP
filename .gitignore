@@ -1,10 +1,12 @@
 # Workspace files: made by the server when this checkout is its own workspace
 /.venv/
 /.venv.lock
+/.server
 /gem5/
 /boards/
 /disks/
 /programs/
+/plugins/
 /resources/
 /runs/
 /m5out/

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts the MCP server. The first start makes a private Python environment.
+# Starts the MCP server, or runs `check <board>` and `run <board>` for an editor. The first start makes a private Python environment.
 # Only MCP messages may go to stdout, so everything else goes to stderr.
 set -e
 code=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
@@ -19,4 +19,5 @@ if ! "$venv/bin/python" -c 'import mcp.server.mcpserver' 2>/dev/null; then
     fi
     exec 9>&-
 fi
-exec "$venv/bin/python" "$code/server.py"
+ln -sfn "$code" "$GEM5MCP_HOME/.server" # a fixed path for the editor: a plugin update moves the code
+exec "$venv/bin/python" "$code/server.py" "$@"
