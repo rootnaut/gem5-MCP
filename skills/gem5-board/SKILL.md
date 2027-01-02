@@ -1,6 +1,6 @@
 ---
 name: gem5-board
-description: Use when creating, connecting, checking or changing a gem5 board or machine (CPU, caches, memory, disk, devices) with the gem5 MCP tools.
+description: Use when creating, connecting, checking or changing a gem5 board or machine (number of cores, caches, memory size, disk, PCI, Ethernet and other devices).
 ---
 
 # Build a gem5 board
@@ -19,7 +19,7 @@ description: Use when creating, connecting, checking or changing a gem5 board or
 | `atomic` | boot debugging: full tracing, breakpoints, exact replay. About 1 million instructions per second, so a full Linux boot takes many minutes |
 | `timing` | memory timing with a simple CPU |
 | `minor` | in-order pipeline |
-| `o3` | out-of-order and speculation (Spectre, IPC studies); slow |
+| `o3` | out-of-order pipeline: IPC and speculation studies; slow |
 | `kvm` | reaching a shell in seconds. No instruction trace, no breakpoints, and guest timing is not realistic |
 
    To study a program under Linux, boot on `kvm` with `switch_to="o3"` and have the guest run `m5 workbegin 0 0` just before the program.
@@ -45,11 +45,24 @@ For three cache levels add `l3="2MiB"`; `stats([run_id], "l[123].*overall(Hits|M
 
 On an `o3` board: `start_run(debug_flags=["O3PipeView"])` for a short program, or `trace(run_id, ["O3PipeView"], seconds=0.2)` on a live
 run. Then `pipeline(run_id, pattern=...)`. It also saves `konata.log`, which the user can open in the Konata viewer.
+`retire:0` in the trace means the instruction was squashed: it ran only speculatively, and the program never saw its result.
 
 ## Anything create_board cannot express
 
 Generated boards are normal gem5 scripts. Read `boards/<name>.py`, change it, and save it with `write_board`. Extra devices, other
-branch predictors and other caches all go this way.
+branch predictors and other caches all go this way. Devices are in gem5's `src/dev`: disk controllers in `storage`, PCI in `pci`, Ethernet
+cards, links and switches in `net`.
 
 Connection rules when wiring by hand: a CPU-side port connects to a memory-side port. Buses take many connections, other ports take one.
 Every CPU needs its interrupt controller, and devices need both an address range and a path from the CPU (bridge or I/O bus).
+
+## Check that it works
+
+1. `check_board` says OK and has no WARNING.
+2. `board_map(name, filter=...)` shows the setting you changed, with its new value.
+3. A short run reaches its end or its shell prompt. If not, go to `gem5-debug` with the `run_id`, and come back here with the cause.
+
+## Next
+
+- `gem5-debug` when a run fails or its numbers look wrong.
+- `gem5` to find the skill for what the machine is for.

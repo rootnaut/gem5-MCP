@@ -1,8 +1,3 @@
----
-name: gem5-boot-debug
-description: Use when an OS or kernel on gem5 hangs, crashes, panics, prints nothing, or must be inspected from its very first instruction.
----
-
 # Debug a boot on gem5
 
 Work from evidence, and change one thing at a time. gem5 gives the same result for the same board on every CPU except `kvm`, so a
@@ -50,9 +45,3 @@ gem5 loads an uncompressed `vmlinux` and starts it in 64-bit mode at `startup_64
 - Use a compressed kernel (`vmlinuz`, `bzImage`). A stripped `vmlinux` is fine: `create_board` restores its function names.
 - Use the 5.4 kernel on `kvm` when `check_board` warns about it. The host's split-lock protection stalls it before it prints anything.
 - Trust `bt` too much. The kernels have no debug information, so frames after the first few can be leftovers on the stack.
-
-## When the guest is right and gem5 is wrong
-
-A program that works on a real CPU and `kvm` but crashes on `atomic` or `o3` points at a gem5 bug. Take the instruction at the
-crash address (`objdump -d`), put it in a tiny program, and run it with no OS on `atomic` and on the real CPU. If the answers
-differ, it is gem5. `examples/xchg_r8.c` (bundled, usable as `source` in `compile_guest`) was found this way.

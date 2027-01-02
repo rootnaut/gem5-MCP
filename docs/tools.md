@@ -101,8 +101,10 @@ Downloads and compiles gem5 in the background, once. On an 8-core PC, `X86` took
 - `isa`: `X86`, `ARM`, `RISCV`, or `ALL` for all three in one build.
 - `jobs`: compile jobs at the same time. Use fewer if memory runs out; each can need about 2 GB.
 
-#### `guide(topic="boot-debug")`
-Step-by-step instructions for the assistant. `topic`: `board`, `boot-debug`, or `spectre` (an example experiment).
+#### `guide(topic="")`
+Step-by-step instructions for the assistant. Without a `topic` it returns the map, which shows where each kind of request goes. Topics
+have the names of the [skills](../skills) without `gem5-`, such as `board` and `debug`. Longer subjects have their own file, such as
+`debug/boot`.
 
 ### Boards
 

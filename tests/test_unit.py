@@ -1,7 +1,9 @@
 """Fast tests: no Docker, no gem5."""
 import asyncio
-import struct
 import json
+import re
+import shutil
+import struct
 import sys
 from pathlib import Path
 
@@ -18,6 +20,35 @@ def test_tools_are_documented_and_fit_other_ai_tools():
         params = tool.model_dump(by_alias=True)["inputSchema"]["properties"]
         assert not [p for p in params if p not in section], tool.name
         assert len(tool.description) <= 1024, tool.name  # some model APIs refuse longer ones
+
+
+SKILLS = sorted((s.CODE / "skills").glob("*/SKILL.md"))
+
+
+def test_guide_serves_every_skill_and_topic_file():
+    assert set(s.guides()) >= {"gem5", "board", "debug", "debug/boot"}
+    assert s.guide() == s.guide("gem5") == (s.CODE / "skills/gem5/SKILL.md").read_text()
+    with pytest.raises(ValueError, match="debug/boot"):
+        s.guide("../../README")
+
+
+@pytest.mark.parametrize("path", SKILLS, ids=lambda p: p.parent.name)
+def test_skills_point_only_to_things_that_exist(path):
+    tools = {t.name for t in asyncio.run(s.mcp.list_tools())}
+    names = {p.parent.name for p in SKILLS}
+    name, text = path.parent.name, path.read_text()
+    head = text.split("---")[1]
+    assert f"name: {name}\n" in head and "description: Use when" in head
+    for f in [path, *path.parent.glob("references/*.md")]:
+        t = f.read_text()
+        assert set(re.findall(r"`([a-z_]+)\(", t)) <= tools, f
+        assert set(re.findall(r"`(gem5-[a-z]+)`", t)) <= names, f
+        assert all((f.parent / link).exists() for link in re.findall(r"\]\((?!http)([^)#]+)", t)), f
+    if name != "gem5":
+        assert f"`{name}`" in (s.CODE / "skills/gem5/SKILL.md").read_text()
+        assert "\n## Next\n" in text
+    if name not in ("gem5", "gem5-debug"):  # every topic says how to prove a change, and where to go when it fails
+        assert "\n## Check that it works\n" in text and "`gem5-debug`" in text
 
 
 def test_boot_steps_and_odd_lines():

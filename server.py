@@ -55,11 +55,11 @@ FILE_LIMIT = 20 * 1024**3  # a trace left on can otherwise fill the disk
 mcp = MCPServer(
     "gem5",
     instructions=(
-        "Build, boot and debug gem5 simulated machines. Start with setup_status. "
+        "Build, run, measure and debug gem5 simulated machines. Start with setup_status. "
         "Usual flow: create_board -> start_run(until=...) -> boot_report. "
         "To debug or measure a booted Linux: boot once with cpu='kvm', control_run(checkpoint), then start_run(restore=...) "
         "on an atomic or o3 board. That takes seconds instead of a slow boot. "
-        "Call guide() for step-by-step help on boards and on debugging a boot from its first instruction."
+        "Call guide() first for the map of gem5 topics: it names the guide, tools and files for each kind of request."
     ),
 )
 
@@ -340,15 +340,23 @@ echo BUILD FINISHED"""
     return f"building {isa} with {jobs} jobs in the background; check setup_status"
 
 
-GUIDES = {"board": "gem5-board", "boot-debug": "gem5-boot-debug", "spectre": "gem5-spectre"}
+def guides():
+    """Every skill and topic file, by the name `guide` takes: 'board', 'debug/boot'."""
+    found = {}
+    for skill in sorted((CODE / "skills").glob("*/SKILL.md")):
+        topic = skill.parent.name.removeprefix("gem5-")
+        found[topic] = skill
+        found |= {f"{topic}/{f.stem}": f for f in sorted(skill.parent.glob("references/*.md"))}
+    return found
 
 
 @tool
-def guide(topic: str = "boot-debug") -> str:
-    """Step-by-step guidance. topic: 'board', 'boot-debug', or 'spectre' (an example experiment)."""
-    if topic not in GUIDES:
-        raise ValueError(f"topics: {list(GUIDES)}")
-    return (CODE / "skills" / GUIDES[topic] / "SKILL.md").read_text()
+def guide(topic: str = "") -> str:
+    """Step-by-step guidance for work with gem5. Without a topic: the map, which shows the topic, tools and files for each request."""
+    found = guides()
+    if (topic or "gem5") not in found:
+        raise ValueError(f"topics: {list(found)}")
+    return found[topic or "gem5"].read_text()
 
 
 # ---------------------------------------------------------------- boards
