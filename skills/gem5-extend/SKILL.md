@@ -87,8 +87,9 @@ Then:
 
 1. `setup_build(isa)` with the build the board uses. Follow it with `setup_status`. If it says LAST BUILD FAILED, the first `error:` in the
    workspace's `build.log` is the cause. The older gem5 stays usable.
+   Tell the user the time: on an 8-core PC the first build with a plugin took 31 minutes, and after a change in it 3.5 minutes.
 2. Use it in a board: `from m5.objects import HelloPlugin`, then `board.hello = HelloPlugin(times=3)`. Save with `write_board`.
-3. See it work: `start_run(board, debug_flags=["HelloPlugin"])`, then `search_log(run_id, file="trace")`.
+3. See it work: `start_run(board, debug_flags=["HelloPlugin"])`, then `search_log(run_id, file="trace", tail=20)`.
 
 To take a plugin out, move its folder out of `plugins/` and build again. Boards that use it then fail in `check_board`.
 

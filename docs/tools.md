@@ -100,7 +100,8 @@ Shows what is ready: Docker, the gem5 build, plugins, kernels, guest tools and K
 Downloads and compiles gem5 in the background, once. On an 8-core PC, `X86` took 52 minutes and `ALL` took 81.
 - `isa`: `X86`, `ARM`, `RISCV`, or `ALL` for all three in one build.
 - Plugins: every folder in the workspace's `plugins/` is compiled into gem5, through gem5's own `EXTRAS` setting. Build again after you
-  add, change or remove one.
+  add, change or remove one. On an 8-core PC with 6 jobs, the first build with a plugin took 31 minutes, because gem5 compiles most of
+  itself again. After a change in the plugin it took 3.5 minutes.
 - Editor: puts settings for VS Code and VSCodium in the workspace, if it has none. [How to use them](../skills/gem5/references/editor.md).
 - `jobs`: compile jobs at the same time. Use fewer if memory runs out; each can need about 2 GB.
 
